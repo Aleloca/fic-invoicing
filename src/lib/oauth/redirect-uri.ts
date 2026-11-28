@@ -18,8 +18,12 @@ function isLoopback(url: URL): boolean {
   return url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname);
 }
 
-/** Whether a client may register this redirect URI: loopback http or https, no fragment or credentials. */
+/** Longest redirect URI a client may register. */
+export const MAX_REDIRECT_URI_LENGTH = 2048;
+
+/** Whether a client may register this redirect URI: loopback http or https, no fragment or credentials, ≤ 2 KB. */
 export function isAllowedRedirectUri(uri: string): boolean {
+  if (uri.length > MAX_REDIRECT_URI_LENGTH) return false;
   const url = parse(uri);
   if (!url) return false;
   if (url.hash || uri.includes("#") || url.username || url.password) return false;

@@ -6,7 +6,7 @@
  * - https only, no credentials or fragment, the URL must have a path;
  * - every address the host resolves to (or the literal IP) must be public: one private, loopback,
  *   link-local, CGNAT, multicast or reserved address rejects the whole document;
- * - 5 s timeout for the whole exchange, body capped at 64 KB while streaming;
+ * - 5 s timeout for the whole exchange (DNS lookup included), body capped at 64 KB while streaming;
  * - no redirects at all (`redirect: "manual"`, any 3xx is rejected), which also rules out cross-host ones;
  * - cached per the response's cache headers, at most 24 h (see `cacheLifetimeSeconds`).
  *
@@ -19,6 +19,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { z } from "zod";
+import { BodyTooLargeError, readTextLimited } from "../read-limited";
 import { OAuthError } from "./grants";
 import { isAllowedRedirectUri } from "./redirect-uri";
 
@@ -42,6 +43,8 @@ export interface ClientMetadata {
 export interface CimdDeps {
   lookup?: (host: string) => Promise<string[]>;
   fetch?: typeof fetch;
+  /** Overall time budget (tests); defaults to `CIMD_TIMEOUT_MS`. */
+  timeoutMs?: number;
 }
 
 function parseUrl(value: string): URL | null {
@@ -164,31 +167,23 @@ function reject(message: string): never {
   throw new OAuthError("invalid_client", `Client metadata document: ${message}`);
 }
 
-/** Reads at most `CIMD_MAX_BYTES` from the body; larger bodies are rejected without reading further. */
-async function readLimited(response: Response): Promise<string> {
-  const declared = response.headers.get("content-length");
-  if (declared !== null && Number(declared) > CIMD_MAX_BYTES) reject("too large");
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > CIMD_MAX_BYTES) {
-      await reader.cancel().catch(() => undefined);
-      reject("too large");
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
+/** Rejects with the signal's reason as soon as it aborts. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, rejectPromise) => {
+    const onAbort = () => rejectPromise(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        rejectPromise(error);
+      },
+    );
+  });
 }
 
 const documentSchema = z.object({
@@ -208,12 +203,15 @@ export async function fetchClientMetadata(clientIdUrl: string, deps: CimdDeps = 
   const url = new URL(clientIdUrl);
   const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
 
+  // One budget for DNS, connection, headers and body.
+  const signal = AbortSignal.timeout(deps.timeoutMs ?? CIMD_TIMEOUT_MS);
+
   let addresses: string[];
   if (isIP(host)) {
     addresses = [host];
   } else {
     try {
-      addresses = await (deps.lookup ?? defaultLookup)(host);
+      addresses = await untilAborted((deps.lookup ?? defaultLookup)(host), signal);
     } catch {
       reject("host does not resolve");
     }
@@ -221,7 +219,6 @@ export async function fetchClientMetadata(clientIdUrl: string, deps: CimdDeps = 
   if (addresses.length === 0) reject("host does not resolve");
   if (addresses.some(isPrivateAddress)) reject("host resolves to a non-public address");
 
-  const signal = AbortSignal.timeout(CIMD_TIMEOUT_MS);
   let text: string;
   let headers: Headers;
   try {
@@ -241,9 +238,10 @@ export async function fetchClientMetadata(clientIdUrl: string, deps: CimdDeps = 
       reject(`HTTP ${response.status}`);
     }
     headers = response.headers;
-    text = await readLimited(response);
+    text = await readTextLimited(response, CIMD_MAX_BYTES);
   } catch (error) {
     if (error instanceof OAuthError) throw error;
+    if (error instanceof BodyTooLargeError) reject("too large");
     reject("fetch failed");
   }
 

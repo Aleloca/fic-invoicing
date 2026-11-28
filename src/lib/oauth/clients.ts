@@ -3,12 +3,13 @@
  * `oauth_clients` until `cacheUntil`) or Dynamic Client Registration (RFC 7591, rows created by
  * `POST /oauth/register`). All clients are public (no secret, PKCE only).
  */
+import { Prisma } from "@prisma/client";
 import { randomToken } from "../crypto";
 import { prisma } from "../prisma";
 import { RateLimiter } from "../rate-limit";
 import { CLIENT_NAME_MAX, fetchClientMetadata, isCimdClientId, type CimdDeps } from "./cimd";
 import { OAuthError } from "./grants";
-import { isAllowedRedirectUri } from "./redirect-uri";
+import { MAX_REDIRECT_URI_LENGTH, isAllowedRedirectUri } from "./redirect-uri";
 
 export interface ResolvedClient {
   clientId: string;
@@ -73,7 +74,14 @@ export async function resolveClient(clientId: string, deps?: CimdDeps): Promise<
       fetchedAt,
       cacheUntil: new Date(fetchedAt.getTime() + document.cacheSeconds * 1000),
     };
-    await prisma.oAuthClient.upsert({ where: { clientId }, create: { clientId, ...data }, update: data });
+    try {
+      await prisma.oAuthClient.upsert({ where: { clientId }, create: { clientId, ...data }, update: data });
+    } catch (error) {
+      // Prisma's upsert is read-then-insert here: a concurrent first resolve may have inserted the row in
+      // between. Write this fetch's result over it.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+      await prisma.oAuthClient.update({ where: { clientId }, data });
+    }
     return { clientId, clientName: document.client_name, redirectUris: document.redirect_uris };
   }
 
@@ -99,7 +107,10 @@ export async function registerClient(body: unknown): Promise<ClientRegistration>
   }
   const invalid = redirectUris.find((uri) => !isAllowedRedirectUri(uri));
   if (invalid !== undefined) {
-    throw new ClientRegistrationError("invalid_redirect_uri", "Redirect URIs must be https or http://localhost / http://127.0.0.1");
+    throw new ClientRegistrationError(
+      "invalid_redirect_uri",
+      `Redirect URIs must be https or http://localhost / http://127.0.0.1, at most ${MAX_REDIRECT_URI_LENGTH} characters`,
+    );
   }
 
   let clientName = DEFAULT_CLIENT_NAME;

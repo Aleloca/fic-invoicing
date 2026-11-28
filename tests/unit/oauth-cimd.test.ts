@@ -144,6 +144,22 @@ describe("fetchClientMetadata", () => {
     await expectInvalidClient(fetchClientMetadata(URL_ID, deps(new Response(stream, { status: 200 }))));
   });
 
+  it("rejects a declared oversized body and cancels it", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ pull() {}, cancel });
+    const response = new Response(body, { status: 200, headers: { "Content-Length": String(70 * 1024) } });
+    await expectInvalidClient(fetchClientMetadata(URL_ID, deps(response)));
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("counts DNS resolution in the timeout", async () => {
+    const d = deps(jsonResponse(doc()));
+    const started = Date.now();
+    await expectInvalidClient(fetchClientMetadata(URL_ID, { ...d, lookup: () => new Promise<string[]>(() => {}), timeoutMs: 50 }));
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(d.fetchMock).not.toHaveBeenCalled();
+  });
+
   it("rejects a redirect to another host", async () => {
     const redirect = new Response(null, { status: 302, headers: { Location: "https://evil.example/metadata.json" } });
     await expectInvalidClient(fetchClientMetadata(URL_ID, deps(redirect)));

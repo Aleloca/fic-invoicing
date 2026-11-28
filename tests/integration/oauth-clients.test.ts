@@ -108,6 +108,19 @@ describe.skipIf(!hasTestDb)("OAuth clients (integration)", () => {
       expect((await unnamed.json()).client_name).toBe("Unnamed client");
     });
 
+    it("rejects a body over 16 KB", async () => {
+      const response = await register({ redirect_uris: ["http://localhost/callback"], padding: "x".repeat(17 * 1024) });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe("invalid_client_metadata");
+      expect(await prisma.oAuthClient.count()).toBe(0);
+    });
+
+    it("rejects a redirect URI over 2 KB", async () => {
+      const response = await register({ redirect_uris: [`https://app.example/${"a".repeat(2048)}`] });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe("invalid_redirect_uri");
+    });
+
     it("rate limits to 10 registrations per minute per client IP", async () => {
       const body = { redirect_uris: ["http://localhost/callback"] };
       for (let i = 0; i < 10; i++) expect((await register(body)).status).toBe(201);
@@ -167,6 +180,22 @@ describe.skipIf(!hasTestDb)("OAuth clients (integration)", () => {
       await resolveClient(CIMD_ID, cimdDeps({ client_id: CIMD_ID, client_name: "C", redirect_uris: ["http://localhost/callback"] }));
       await prisma.oAuthClient.update({ where: { clientId: CIMD_ID }, data: { cacheUntil: new Date(Date.now() - 1000) } });
       await expectInvalidClient(resolveClient(CIMD_ID, cimdDeps({ client_id: "https://other.example/x", client_name: "C", redirect_uris: [] })));
+    });
+
+    it("survives concurrent first resolves", async () => {
+      const document = { client_id: CIMD_ID, client_name: "Claude Code", redirect_uris: ["http://localhost/callback"] };
+      const fetch = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return new Response(JSON.stringify(document), { status: 200, headers: { "Cache-Control": "max-age=600" } });
+      });
+      const deps = { fetch: fetch as unknown as typeof globalThis.fetch, lookup: async () => ["93.184.216.34"] };
+      const expected = { clientId: CIMD_ID, clientName: "Claude Code", redirectUris: ["http://localhost/callback"] };
+      for (let round = 0; round < 3; round++) {
+        await resetDb();
+        const results = await Promise.all([resolveClient(CIMD_ID, deps), resolveClient(CIMD_ID, deps), resolveClient(CIMD_ID, deps)]);
+        for (const result of results) expect(result).toEqual(expected);
+        expect(await prisma.oAuthClient.count()).toBe(1);
+      }
     });
 
     it("does not cache a no-store document", async () => {

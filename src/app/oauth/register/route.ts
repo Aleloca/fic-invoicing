@@ -1,7 +1,10 @@
 import { requestIp } from "@/lib/client-ip";
 import { ClientRegistrationError, registerClient, registrationLimiter } from "@/lib/oauth/clients";
+import { BodyTooLargeError, readTextLimited } from "@/lib/read-limited";
 
 export const dynamic = "force-dynamic";
+
+const MAX_BODY_BYTES = 16 * 1024;
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -18,8 +21,9 @@ export async function POST(request: Request): Promise<Response> {
 
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
+    body = JSON.parse(await readTextLimited(request, MAX_BODY_BYTES));
+  } catch (e) {
+    if (e instanceof BodyTooLargeError) return error(400, "invalid_client_metadata", `The body is larger than ${MAX_BODY_BYTES} bytes`);
     return error(400, "invalid_client_metadata", "The body must be JSON");
   }
 
