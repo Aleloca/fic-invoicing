@@ -24,6 +24,7 @@ import { confirmNotInFicById, deleteInvoiceById, retryInvoiceById } from "@/lib/
 import { createProject, rotateApiKey, selectProjectCompany, setProjectDryRun, updateProject } from "@/lib/admin/projects";
 import type { CompanySettings, ProjectUpdate } from "@/lib/admin/schemas";
 import { clientIp } from "@/lib/client-ip";
+import { isSafeNext } from "@/lib/oauth/fresh-auth";
 import { RateLimiter } from "@/lib/rate-limit";
 
 export interface FormState {
@@ -40,9 +41,12 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
   const password = String(formData.get("password") ?? "");
   if (!password || !safeEqual(password, env.adminPassword())) return { error: "Wrong password." };
   if ((await factorState()).enabled) {
-    await createPendingSession();
+    // An OAuth authorization in progress: the second step returns there with a fresh sign-in marker.
+    const next = formData.get("next");
+    await createPendingSession(isSafeNext(next) ? next : null);
     redirect("/admin/login/verify");
   }
+  // Without a second factor there is no fresh sign-in: the OAuth authorization refuses anyway.
   await createAdminSession();
   redirect("/admin");
 }

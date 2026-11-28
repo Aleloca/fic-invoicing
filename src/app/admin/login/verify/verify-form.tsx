@@ -8,7 +8,8 @@ import { Notice } from "@/components/notices";
 import { passkeyLoginOptionsAction, passkeyLoginVerifyAction, verifyCodeAction, type VerifyState } from "../../security-actions";
 import { SubmitButton } from "@/components/submit-button";
 
-export function VerifyForm({ passkeys, totp }: { passkeys: boolean; totp: boolean }) {
+export function VerifyForm({ passkeys, totp, next }: { passkeys: boolean; totp: boolean; next: string | null }) {
+  const startOver = next ? `/admin/login?next=${encodeURIComponent(next)}` : "/admin/login";
   const router = useRouter();
   const [state, action] = useActionState<VerifyState, FormData>(verifyCodeAction, {});
   const [method, setMethod] = useState<"totp" | "recovery">(totp ? "totp" : "recovery");
@@ -21,14 +22,14 @@ export function VerifyForm({ passkeys, totp }: { passkeys: boolean; totp: boolea
     try {
       const options = await passkeyLoginOptionsAction();
       if (!options) {
-        router.push("/admin/login");
+        router.push(startOver);
         return;
       }
       const response = await startAuthentication({ optionsJSON: options });
       const result = await passkeyLoginVerifyAction(response);
       if (result.error) setPasskeyError(result.error);
       else {
-        router.push("/admin");
+        router.push(result.next ?? "/admin");
         router.refresh();
       }
     } catch (error) {
@@ -88,7 +89,7 @@ export function VerifyForm({ passkeys, totp }: { passkeys: boolean; totp: boolea
             {method === "totp" ? "Use a recovery code" : "Use the authenticator app"}
           </button>
         )}
-        <Link href="/admin/login" className="link-button">
+        <Link href={startOver} className="link-button">
           Start over
         </Link>
       </div>

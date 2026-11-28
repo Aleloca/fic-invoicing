@@ -25,7 +25,11 @@ function secureCookies(): boolean {
   }
 }
 
-async function setCookie(name: string, value: string, maxAge: number): Promise<void> {
+/** Fresh sign-in marker of the OAuth authorization (see `oauth/fresh-auth.ts`); signing out drops it. */
+export const OAUTH_FRESH_COOKIE = "fici_oauth_fresh";
+
+/** Sets an httpOnly, SameSite=Lax cookie on the whole site (Secure on https instances). */
+export async function setCookie(name: string, value: string, maxAge: number): Promise<void> {
   (await cookies()).set(name, value, { httpOnly: true, sameSite: "lax", secure: secureCookies(), path: "/", maxAge });
 }
 
@@ -39,6 +43,7 @@ export async function destroyAdminSession(): Promise<void> {
   const jar = await cookies();
   jar.delete(COOKIE_NAME);
   jar.delete(PENDING_COOKIE);
+  jar.delete(OAUTH_FRESH_COOKIE);
 }
 
 export async function isAdmin(): Promise<boolean> {
@@ -53,16 +58,33 @@ export async function requireAdmin(): Promise<void> {
   if (!(await isAdmin())) redirect("/admin/login");
 }
 
-export async function createPendingSession(): Promise<void> {
-  await setCookie(
-    PENDING_COOKIE,
-    signPayload(env.sessionSecret(), PENDING_PURPOSE, { exp: Math.floor(Date.now() / 1000) + PENDING_TTL_SECONDS }),
-    PENDING_TTL_SECONDS,
-  );
+interface PendingPayload {
+  exp: number;
+  next?: string;
+}
+
+/**
+ * Password accepted, second factor due. `next` is where the sign-in returns afterwards; callers check it
+ * with `isSafeNext` before storing it and again after reading it back.
+ */
+export async function createPendingSession(next?: string | null): Promise<void> {
+  const payload: PendingPayload = { exp: Math.floor(Date.now() / 1000) + PENDING_TTL_SECONDS };
+  if (next) payload.next = next;
+  await setCookie(PENDING_COOKIE, signPayload(env.sessionSecret(), PENDING_PURPOSE, { ...payload }), PENDING_TTL_SECONDS);
+}
+
+async function pendingPayload(): Promise<PendingPayload | null> {
+  return verifySigned<PendingPayload>(env.sessionSecret(), PENDING_PURPOSE, (await cookies()).get(PENDING_COOKIE)?.value);
 }
 
 export async function hasPendingSession(): Promise<boolean> {
-  return verifySigned(env.sessionSecret(), PENDING_PURPOSE, (await cookies()).get(PENDING_COOKIE)?.value) !== null;
+  return (await pendingPayload()) !== null;
+}
+
+/** The `next` stored with the pending session, if any. */
+export async function pendingNext(): Promise<string | null> {
+  const next = (await pendingPayload())?.next;
+  return typeof next === "string" ? next : null;
 }
 
 export async function storeChallenge(kind: "login" | "register", challenge: string): Promise<void> {

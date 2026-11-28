@@ -21,7 +21,10 @@ export type OAuthErrorCode =
   | "invalid_grant"
   | "unsupported_grant_type"
   | "invalid_target"
-  | "access_denied";
+  | "access_denied"
+  | "unsupported_response_type"
+  | "invalid_scope"
+  | "temporarily_unavailable";
 
 export class OAuthError extends Error {
   constructor(

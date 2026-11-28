@@ -1595,7 +1595,8 @@ details.confirm .confirm-box p {
   padding: 48px var(--gutter);
 }
 
-.login-form form {
+.login-form form,
+.login-form .login-panel {
   width: 100%;
   max-width: 380px;
   display: flex;
@@ -2466,6 +2467,21 @@ details.confirm .confirm-box p {
 
 .login-form .btn-row {
   gap: 20px;
+}
+
+.consent-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  font-size: 14px;
+}
+
+.consent-facts dt {
+  color: var(--ink-2);
+}
+
+.consent-facts dd {
+  overflow-wrap: anywhere;
 }
 
 /* ------------------------------------------------------ Phone tweaks */

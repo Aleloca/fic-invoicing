@@ -16,7 +16,8 @@ import {
   spendRecoveryCode,
   verifyTotp,
 } from "@/lib/admin-security";
-import { createAdminSession, hasPendingSession, requireAdmin, storeChallenge, takeChallenge } from "@/lib/admin-session";
+import { createAdminSession, hasPendingSession, pendingNext, requireAdmin, storeChallenge, takeChallenge } from "@/lib/admin-session";
+import { isSafeNext, markFreshSignIn } from "@/lib/oauth/fresh-auth";
 import { authenticationOptions, registerPasskey, registrationOptions, verifyPasskey } from "@/lib/passkeys";
 import { prisma } from "@/lib/prisma";
 import { clientIp } from "@/lib/client-ip";
@@ -41,6 +42,8 @@ async function renewSessions(): Promise<void> {
 
 export interface VerifyState {
   error?: string;
+  /** Passkey sign-in: where to go next (an OAuth authorization in progress). */
+  next?: string;
 }
 
 export async function verifyCodeAction(_prev: VerifyState, formData: FormData): Promise<VerifyState> {
@@ -50,8 +53,20 @@ export async function verifyCodeAction(_prev: VerifyState, formData: FormData): 
   const method = formData.get("method") === "recovery" ? "recovery" : "totp";
   const ok = method === "recovery" ? await spendRecoveryCode(code) : await verifyTotp(code);
   if (!ok) return { error: method === "recovery" ? "Unknown or already used recovery code." : "Wrong or expired code." };
+  const next = await completeSignIn();
+  redirect(next ?? (method === "recovery" ? "/admin/security?notice=recovery_used" : "/admin"));
+}
+
+/**
+ * Second factor accepted: starts the panel session. When the sign-in was started by an OAuth
+ * authorization, marks the fresh sign-in for it and returns where to go back.
+ */
+async function completeSignIn(): Promise<string | null> {
+  const next = await pendingNext();
   await createAdminSession();
-  redirect(method === "recovery" ? "/admin/security?notice=recovery_used" : "/admin");
+  if (!isSafeNext(next)) return null;
+  await markFreshSignIn(next);
+  return next;
 }
 
 export async function passkeyLoginOptionsAction(): Promise<PublicKeyCredentialRequestOptionsJSON | null> {
@@ -66,8 +81,8 @@ export async function passkeyLoginVerifyAction(response: AuthenticationResponseJ
   if (await limited()) return { error: "Too many attempts, try again in a minute." };
   const challenge = await takeChallenge("login");
   if (!challenge || !(await verifyPasskey(response, challenge))) return { error: "The passkey was not accepted." };
-  await createAdminSession();
-  return {};
+  const next = await completeSignIn();
+  return next ? { next } : {};
 }
 
 // ----------------------------------------------------------------- Security page
