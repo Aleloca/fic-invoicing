@@ -78,6 +78,11 @@ const REQUEST = `curl -X POST https://invoices.example.com/api/v1/invoices \\
     }
   }'`;
 
+const PLUGIN_INSTALL = `/plugin marketplace add Aleloca/fic-invoicing
+/plugin install fic-invoicing@fic-invoicing`;
+
+const PLUGIN_PROMPT = `> Set up invoicing with fic-invoicing`;
+
 const RESPONSE = `{
   "id": "cmexample0001",
   "idempotencyKey": "order-1001",
@@ -109,6 +114,9 @@ export function HomePage({ admin }: { admin: boolean }) {
             What it handles
           </a>
           <a href="#api">API</a>
+          <a href="#claude-code" className="optional">
+            Claude Code
+          </a>
           <a href={REPO}>GitHub</a>
           {admin && (
             <Link href="/admin" className="home-admin">
@@ -222,6 +230,37 @@ export function HomePage({ admin }: { admin: boolean }) {
               </figcaption>
               <pre>
                 <code>{RESPONSE}</code>
+              </pre>
+            </figure>
+          </div>
+        </section>
+
+        <section id="claude-code" className="home-section" aria-labelledby="claude-code-title">
+          <h2 id="claude-code-title">Claude Code</h2>
+          <div className="home-prose">
+            <p>
+              Each instance exposes an MCP server at <code>/api/mcp</code>. Install the plugin and Claude Code can do
+              everything the admin panel does: read projects, companies and invoices, create and configure projects,
+              and set up invoicing for the app in the repository you are working in.
+            </p>
+            <p>
+              Sign-in happens in the browser with the admin password and a second factor. Going live and other
+              destructive actions always ask for confirmation, and fiscal choices stay yours: the agent shows the
+              options from Fatture in Cloud and asks. Connected apps can be revoked from the Security page. See the{" "}
+              <a href={`${REPO}#use-it-from-claude-code`}>README</a>.
+            </p>
+          </div>
+          <div className="home-code">
+            <figure>
+              <figcaption>Install</figcaption>
+              <pre>
+                <code>{PLUGIN_INSTALL}</code>
+              </pre>
+            </figure>
+            <figure>
+              <figcaption>Then, in your app&apos;s repository</figcaption>
+              <pre>
+                <code>{PLUGIN_PROMPT}</code>
               </pre>
             </figure>
           </div>
