@@ -5,19 +5,30 @@ import { SectionHead } from "@/components/section-head";
 import { factorState, pendingTotp } from "@/lib/admin-security";
 import { dateTime } from "@/lib/format";
 import { relyingParty } from "@/lib/passkeys";
+import { listGrants } from "@/lib/oauth/grants";
 import { prisma } from "@/lib/prisma";
-import { removePasskeyAction, renamePasskeyAction } from "../../security-actions";
+import { removePasskeyAction, renamePasskeyAction, revokeAllGrantsAction, revokeGrantAction } from "../../security-actions";
 import { AddPasskey, RecoveryCodes, TotpSection } from "./security-forms";
 import { SubmitButton } from "@/components/submit-button";
+
+/** CIMD client ids are URLs: show the host. Registered ones (dcr_...) are shortened. */
+function clientLabel(clientId: string): string {
+  try {
+    return new URL(clientId).host;
+  } catch {
+    return clientId.length > 16 ? `${clientId.slice(0, 16)}…` : clientId;
+  }
+}
 
 export const metadata: Metadata = { title: "Security" };
 
 export default async function SecurityPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   const { notice } = await searchParams;
-  const [state, pending, passkeys] = await Promise.all([
+  const [state, pending, passkeys, grants] = await Promise.all([
     factorState(),
     pendingTotp(),
     prisma.adminPasskey.findMany({ orderBy: { createdAt: "asc" } }),
+    listGrants(),
   ]);
   const qr = pending ? await QRCode.toString(pending.uri, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
   const host = relyingParty().rpID;
@@ -104,6 +115,40 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
           </div>
         </section>
       )}
+
+      <section className="section">
+        <SectionHead title="Connected apps" done={grants.length > 0}>
+          Apps authorized to use this server, such as Claude Code. Revoking one signs it out at once.
+        </SectionHead>
+        <div className="section-body">
+          {grants.length === 0 ? (
+            <p className="hint">No app is connected. Claude Code connects here when you install the fic-invoicing plugin.</p>
+          ) : (
+            <ul className="factor-list">
+              {grants.map((g) => (
+                <li key={g.id} className="factor-row">
+                  <span>
+                    <strong>{g.clientName}</strong> <span className="hint">{clientLabel(g.clientId)}</span>
+                  </span>
+                  <span className="hint">
+                    Connected {dateTime(g.createdAt)}
+                    {g.lastUsedAt ? ` · last used ${dateTime(g.lastUsedAt)}` : " · never used"}
+                  </span>
+                  <form action={revokeGrantAction}>
+                    <input type="hidden" name="grantId" value={g.id} />
+                    <SubmitButton className="btn small danger">Revoke</SubmitButton>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+          {grants.length > 1 && (
+            <form action={revokeAllGrantsAction}>
+              <SubmitButton className="btn small danger solid">Revoke all</SubmitButton>
+            </form>
+          )}
+        </div>
+      </section>
     </>
   );
 }

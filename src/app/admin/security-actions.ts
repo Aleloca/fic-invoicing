@@ -18,6 +18,7 @@ import {
 } from "@/lib/admin-security";
 import { createAdminSession, hasPendingSession, pendingNext, requireAdmin, storeChallenge, takeChallenge } from "@/lib/admin-session";
 import { isSafeNext, markFreshSignIn } from "@/lib/oauth/fresh-auth";
+import { revokeAllGrants, revokeGrant } from "@/lib/oauth/grants";
 import { authenticationOptions, registerPasskey, registrationOptions, verifyPasskey } from "@/lib/passkeys";
 import { prisma } from "@/lib/prisma";
 import { clientIp } from "@/lib/client-ip";
@@ -162,4 +163,19 @@ export async function regenerateRecoveryAction(): Promise<SecurityState> {
   await requireAdmin();
   if (!(await factorState()).enabled) return { error: "Turn on a second factor first." };
   return { recoveryCodes: await generateRecoveryCodes() };
+}
+
+export async function revokeGrantAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = String(formData.get("grantId") ?? "");
+  if (id) await revokeGrant(id);
+  revalidatePath("/admin/security");
+  redirect("/admin/security?notice=app_revoked");
+}
+
+export async function revokeAllGrantsAction(): Promise<void> {
+  await requireAdmin();
+  await revokeAllGrants();
+  revalidatePath("/admin/security");
+  redirect("/admin/security?notice=apps_revoked");
 }

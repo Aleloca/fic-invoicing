@@ -58,6 +58,17 @@ export async function factorState(): Promise<FactorState> {
   };
 }
 
+export interface PasskeySummary {
+  name: string;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+}
+
+/** Passkey names and dates, oldest first; no ids, keys or counters. */
+export async function listPasskeySummaries(): Promise<PasskeySummary[]> {
+  return prisma.adminPasskey.findMany({ select: { name: true, createdAt: true, lastUsedAt: true }, orderBy: { createdAt: "asc" } });
+}
+
 // ----------------------------------------------------------------- Recovery codes
 
 function normalizeRecovery(code: string): string {

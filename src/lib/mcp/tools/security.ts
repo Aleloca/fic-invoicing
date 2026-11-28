@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { factorState } from "../../admin-security";
+import { factorState, listPasskeySummaries } from "../../admin-security";
 import { listGrants, revokeGrant } from "../../oauth/grants";
-import { prisma } from "../../prisma";
 import { defineTool, type ToolDef } from "../define";
 
 export const tools: ToolDef[] = [
@@ -16,7 +15,7 @@ export const tools: ToolDef[] = [
     run: async () => {
       const [state, passkeys, connectedApps] = await Promise.all([
         factorState(),
-        prisma.adminPasskey.findMany({ select: { name: true, createdAt: true, lastUsedAt: true }, orderBy: { createdAt: "asc" } }),
+        listPasskeySummaries(),
         listGrants(),
       ]);
       return {

@@ -23,6 +23,8 @@ const NOTICES: Record<string, string> = {
   deleted: "Invoice deleted. The row is kept with status Deleted, under the Deleted tab.",
   totp_removed: "Authenticator app removed.",
   passkey_removed: "Passkey removed.",
+  app_revoked: "Access revoked.",
+  apps_revoked: "Every connected app was disconnected.",
   recovery_used: "Signed in with a recovery code. It cannot be used again: generate new codes if few are left.",
   outcome_cleared: "Marked as not in Fatture in Cloud: the invoice can now be retried or deleted.",
   retry_failed: "The retry reached Fatture in Cloud, which returned an error: see the invoice row.",

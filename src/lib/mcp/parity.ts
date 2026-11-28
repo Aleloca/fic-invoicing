@@ -44,4 +44,6 @@ export const PARITY: Record<string, Parity> = {
   renamePasskeyAction: { panelOnly: SECOND_FACTOR },
   removePasskeyAction: { panelOnly: SECOND_FACTOR },
   regenerateRecoveryAction: { panelOnly: SECOND_FACTOR },
+  revokeGrantAction: { tool: "revoke_connected_app" },
+  revokeAllGrantsAction: { tool: "revoke_connected_app" },
 };
