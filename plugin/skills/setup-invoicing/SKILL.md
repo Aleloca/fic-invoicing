@@ -20,7 +20,7 @@ Rules that hold for the whole setup:
 Call `get_overview`. It also returns the server version.
 
 - If the sign-in is refused because two-factor sign-in is off, tell the user to turn it on in the panel (Security page) and try again.
-- Version skew: if a tool this skill names is missing, the instance is older than the plugin. Say which tool is missing, say the instance needs updating, and stop that step.
+- Version skew: if a tool this skill names is missing, the instance is older than the plugin. Say which tool is missing, say the instance must be updated to version 0.1.0 (the version of this plugin) or later, and stop that step.
 
 ## 2. Read the repository
 
@@ -30,7 +30,8 @@ Find the app name, the stack, where a payment is confirmed (a webhook, a checkou
 
 Call `create_project`. The API key in its result is shown once.
 
-- Write it directly into the app's env file (`.env`, `.env.local`, whatever the repo uses) as `FIC_INVOICING_API_KEY`, and add `FIC_INVOICING_URL` with the instance base URL.
+- Get the instance base URL by calling `get_api_guide` now: the guide states it as "Base URL" (`<base>/api/v1`); use the part before `/api/v1`. If you cannot read it there, ask the user. Never guess it.
+- Write the key directly into the app's env file (`.env`, `.env.local`, whatever the repo uses) as `FIC_INVOICING_API_KEY`, and add `FIC_INVOICING_URL` with the base URL (no trailing slash). Use a single targeted edit or append, and do not re-read or display the env file afterwards.
 - Check the env file is git-ignored (`git check-ignore`). If it is not, add it to `.gitignore` first.
 - If the repo has `.env.example`, add both names without values.
 - Never echo the key in chat. If a project already exists and its key is lost, use `rotate_api_key` only after the user agrees.

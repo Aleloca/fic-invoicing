@@ -6,7 +6,7 @@
     "fic_invoicing_url": {
       "type": "string",
       "title": "fic-invoicing URL",
-      "description": "Base URL of your instance, for example https://invoices.example.com",
+      "description": "Base URL of your instance without a trailing slash, for example https://invoices.example.com",
       "required": true
     }
   },

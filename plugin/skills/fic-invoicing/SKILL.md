@@ -22,7 +22,7 @@ Answer in the user's language. For a first-time setup of an app, use the `setup-
 - Read before writing: `get_project`, `get_company`, `get_invoice`, `list_invoices`, `get_apple_account`.
 - Fiscal choices belong to the user. Show the real options with `get_fic_options` and ask. Never pick regime, VAT types, stamp duty or statements yourself.
 - This is not tax advice. For fiscal questions, point the user to their commercialista.
-- Never print an API key unless the user asks. Keys are shown once, by `create_project` and `rotate_api_key`.
+- Never print an API key in chat. Keys are shown once, by `create_project` and `rotate_api_key`. After `rotate_api_key`, write the new key into the app's env file as `FIC_INVOICING_API_KEY` (single targeted edit, check the file is git-ignored, do not re-read or display it). If no repo is involved, tell the user the key is shown once in the tool result and do not repeat it in chat.
 
 ## Tools that need confirmation
 
