@@ -131,7 +131,7 @@ export async function updateProject(id: string, input: ProjectUpdate): Promise<P
       active: data.active,
       ...data.overrides,
       ...(data.fiscalStatements !== undefined
-        ? { fiscalStatements: data.fiscalStatements === null ? Prisma.DbNull : statementsToDb(data.fiscalStatements) }
+        ? { fiscalStatements: statementsToDb(data.fiscalStatements) }
         : {}),
     },
   });

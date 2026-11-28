@@ -1,34 +1,28 @@
 "use server";
 
-import { Prisma } from "@prisma/client";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 import { factorState } from "@/lib/admin-security";
 import { createAdminSession, createPendingSession, destroyAdminSession, requireAdmin } from "@/lib/admin-session";
-import { checkAccount, discoverProducts, suggestStartPeriod } from "@/lib/appstore/check";
-import { decrypt, encrypt, safeEqual } from "@/lib/crypto";
+import { safeEqual } from "@/lib/crypto";
 import { env } from "@/lib/env";
 import { ApiError } from "@/lib/errors";
 import { CUSTOMER_CATEGORIES, type CustomerCategory } from "@/lib/fiscal/types";
-import { OVERRIDABLE, PROJECT_INCLUDE, type OverridableKey } from "@/lib/projects/config";
+import { OVERRIDABLE, type OverridableKey } from "@/lib/projects/config";
+import {
+  assignAppleProducts,
+  checkAppleAccount,
+  discoverAppleProducts,
+  issueAppleInvoice,
+  removeAppleAccount,
+  saveAppleAccount,
+  setAppleReportDismissed,
+} from "@/lib/admin/apple";
 import { removeCompany, updateCompany } from "@/lib/admin/companies";
 import { disconnectFicAccount, ficConnectUrl, removeFicAccount, renameFicAccount } from "@/lib/admin/fic-accounts";
+import { confirmNotInFicById, deleteInvoiceById, retryInvoiceById } from "@/lib/admin/invoices";
 import { createProject, rotateApiKey, selectProjectCompany, setProjectDryRun, updateProject } from "@/lib/admin/projects";
 import type { CompanySettings, ProjectUpdate } from "@/lib/admin/schemas";
-import {
-  APPLE_ACCOUNT_INCLUDE,
-  confirmNotInFic,
-  deleteAppleInvoice,
-  deleteInvoice,
-  issueAppStoreInvoice,
-  retryAppleInvoice,
-  retryInvoice,
-} from "@/lib/invoices/service";
-import { productsWithProjects, syncApps } from "@/lib/appstore/apps";
-import { groupReport } from "@/lib/appstore/groups";
-import type { ReportLine } from "@/lib/appstore/report";
-import { prisma } from "@/lib/prisma";
 import { clientIp } from "@/lib/client-ip";
 import { RateLimiter } from "@/lib/rate-limit";
 
@@ -154,28 +148,10 @@ export async function selectCompanyAction(projectId: string, formData: FormData)
   try {
     await selectProjectCompany(projectId, { accountId, ficCompanyId });
   } catch (error) {
-    redirect(`${back}?error=${encodeURIComponent(error instanceof Error ? error.message : "unknown_company")}`);
+    redirect(`${back}?error=${encodeURIComponent(serviceError(error))}`);
   }
   redirect(`/admin/projects/${projectId}?notice=connected`);
 }
-
-const optionalId = z
-  .string()
-  .trim()
-  .transform((v) => (v === "" ? null : Number(v)))
-  .refine((v) => v === null || (Number.isInteger(v) && v > 0), "Must be a positive integer");
-
-const optionalText = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max)
-    .transform((v) => (v === "" ? null : v));
-
-const eiPaymentMethod = z
-  .string()
-  .trim()
-  .regex(/^MP\d{2}$/, "Must be an SDI payment code like MP08");
 
 /** An id field of a form: empty is null, anything else a number (an invalid one fails the service validation). */
 function idField(formData: FormData, name: string): number | null {
@@ -188,13 +164,9 @@ function statementsFrom(formData: FormData): Partial<Record<CustomerCategory, st
   const statements: Partial<Record<CustomerCategory, string>> = {};
   for (const category of CUSTOMER_CATEGORIES) {
     const value = String(formData.get(`statement_${category}`) ?? "").trim();
-    if (value) statements[category] = value.slice(0, 2000);
+    if (value) statements[category] = value;
   }
   return Object.keys(statements).length > 0 ? statements : null;
-}
-
-function issuesMessage(error: z.ZodError): string {
-  return error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
 }
 
 export async function updateCompanyAction(companyId: string, formData: FormData): Promise<void> {
@@ -272,31 +244,43 @@ function invoicesReturnPath(projectId: string | null, formData: FormData | undef
   return `${url.pathname}${url.search}`;
 }
 
-export async function retryInvoiceAction(projectId: string, invoiceId: string, formData?: FormData): Promise<void> {
-  await requireAdmin();
-  const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, include: PROJECT_INCLUDE });
+type InvoiceOwner = { projectId: string } | { appleAccountId: string };
+
+async function retryOf(owner: InvoiceOwner, invoiceId: string, formData: FormData | undefined): Promise<void> {
   let notice = "retried";
   try {
-    const invoice = await retryInvoice(project, invoiceId);
+    const invoice = await retryInvoiceById(invoiceId, owner);
     if (invoice.status === "FAILED") notice = "retry_failed";
   } catch (error) {
     notice = error instanceof ApiError ? `retry_error:${error.code}:${error.message}` : "retry_error";
   }
-  redirect(invoicesReturnPath(projectId, formData, notice));
+  redirect(invoicesReturnPath("projectId" in owner ? owner.projectId : null, formData, notice));
+}
+
+async function deleteOf(owner: InvoiceOwner, invoiceId: string, formData: FormData | undefined): Promise<void> {
+  let notice = "deleted";
+  try {
+    await deleteInvoiceById(invoiceId, owner);
+  } catch (error) {
+    if (!(error instanceof ApiError)) console.error("[fic-invoicing] unexpected error while deleting invoice", invoiceId, error);
+    notice = error instanceof ApiError ? `delete_error:${error.code}:${error.message}` : "delete_error";
+  }
+  redirect(invoicesReturnPath("projectId" in owner ? owner.projectId : null, formData, notice));
+}
+
+export async function retryInvoiceAction(projectId: string, invoiceId: string, formData?: FormData): Promise<void> {
+  await requireAdmin();
+  await retryOf({ projectId }, invoiceId, formData);
 }
 
 /** The admin checked Fatture in Cloud: an invoice with an unknown outcome is not there. */
-export async function confirmNotInFicAction(
-  owner: { projectId: string } | { appleAccountId: string },
-  invoiceId: string,
-  formData?: FormData,
-): Promise<void> {
+export async function confirmNotInFicAction(owner: InvoiceOwner, invoiceId: string, formData?: FormData): Promise<void> {
   await requireAdmin();
   const projectId = "projectId" in owner ? String(owner.projectId) : null;
   const scope = projectId ? { projectId } : { appleAccountId: String((owner as { appleAccountId: string }).appleAccountId) };
   let notice = "outcome_cleared";
   try {
-    await confirmNotInFic(scope, invoiceId);
+    await confirmNotInFicById(invoiceId, scope);
   } catch (error) {
     notice = error instanceof ApiError ? `retry_error:${error.code}:${error.message}` : "retry_error";
   }
@@ -305,15 +289,17 @@ export async function confirmNotInFicAction(
 
 export async function deleteInvoiceAction(projectId: string, invoiceId: string, formData?: FormData): Promise<void> {
   await requireAdmin();
-  const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, include: PROJECT_INCLUDE });
-  let notice = "deleted";
-  try {
-    await deleteInvoice(project, invoiceId);
-  } catch (error) {
-    if (!(error instanceof ApiError)) console.error("[fic-invoicing] unexpected error while deleting invoice", invoiceId, error);
-    notice = error instanceof ApiError ? `delete_error:${error.code}:${error.message}` : "delete_error";
-  }
-  redirect(invoicesReturnPath(projectId, formData, notice));
+  await deleteOf({ projectId }, invoiceId, formData);
+}
+
+export async function retryAppleInvoiceAction(accountId: string, invoiceId: string, formData?: FormData): Promise<void> {
+  await requireAdmin();
+  await retryOf({ appleAccountId: accountId }, invoiceId, formData);
+}
+
+export async function deleteAppleInvoiceAction(accountId: string, invoiceId: string, formData?: FormData): Promise<void> {
+  await requireAdmin();
+  await deleteOf({ appleAccountId: accountId }, invoiceId, formData);
 }
 
 // ------------------------------------------------------------------ Apple accounts (App Store payouts)
@@ -324,30 +310,13 @@ function appleBack(accountId: string, key: "notice" | "error", value: string): n
   redirect(`${applePath(accountId)}?${key}=${encodeURIComponent(value)}`);
 }
 
-const appleSchema = z.object({
-  label: z.string().trim().min(1, "required").max(100),
-  issuerId: z.string().trim().min(1, "required").max(100),
-  keyId: z.string().trim().min(1, "required").max(40),
-  vendorNumber: z.string().trim().regex(/^\d+$/, "digits only"),
-  companyId: z.string().trim(),
-  itemName: z.string().trim().min(1, "required").max(191),
-  vatTypeId: optionalId,
-  paymentAccountId: optionalId,
-  paymentMethodId: optionalId,
-  eiPaymentMethod,
-  statement: optionalText(2000),
-  customerName: z.string().trim().min(1, "required").max(200),
-  customerVatNumber: z.string().trim().min(2, "required").max(30),
-  customerAddress: z.string().trim().max(200),
-  customerZipCode: z.string().trim().max(20),
-  customerCity: z.string().trim().max(100),
-  customerProvince: z.string().trim().max(100),
-  customerCountryCode: z.string().trim().regex(/^[A-Za-z]{2}$/, "two-letter country code"),
-  startPeriod: z
-    .string()
-    .trim()
-    .regex(/^(\d{4}-\d{2})?$/, "invalid period"),
-});
+/** The account is gone: back to the list; any other service error is shown on the account page. */
+function appleFailed(accountId: string, error: unknown): never {
+  if (error instanceof ApiError && error.code === "not_found") redirect("/admin/apple");
+  return appleBack(accountId, "error", serviceError(error));
+}
+
+const errorText = (error: unknown, fallback = "unknown error") => (error instanceof Error ? error.message : fallback);
 
 /**
  * Creates (accountId null) or updates an Apple account. New or changed credentials are tested
@@ -355,147 +324,87 @@ const appleSchema = z.object({
  */
 export async function saveAppleAccountAction(accountId: string | null, formData: FormData): Promise<void> {
   await requireAdmin();
-  const errorBack: (message: string) => never = (message) =>
-    accountId ? appleBack(accountId, "error", message) : redirect(`/admin/apple/new?error=${encodeURIComponent(message)}`);
-  const field = (name: string) => String(formData.get(name) ?? "");
-  const parsed = appleSchema.safeParse(Object.fromEntries(Object.keys(appleSchema.shape).map((k) => [k, field(k)])));
-  if (!parsed.success) errorBack(issuesMessage(parsed.error));
-  const d = parsed.data;
-  if (d.companyId && !(await prisma.company.findUnique({ where: { id: d.companyId }, select: { id: true } }))) {
-    errorBack("Unknown company.");
-  }
-
+  const text = (name: string) => String(formData.get(name) ?? "");
   const file = formData.get("privateKey");
   const uploaded = file instanceof File && file.size > 0 ? (await file.text()).trim() : "";
-  if (uploaded && !uploaded.includes("PRIVATE KEY")) errorBack("The private key must be the .p8 file from App Store Connect.");
-
-  const existing = accountId ? await prisma.appleAccount.findUnique({ where: { id: accountId } }) : null;
-  if (accountId && !existing) redirect("/admin/apple");
-  if (!existing && !uploaded) errorBack("Upload the .p8 private key.");
-  const privateKey = uploaded || decrypt(existing!.privateKeyEnc);
-  const credentialsChanged =
-    !existing ||
-    Boolean(uploaded) ||
-    existing.issuerId !== d.issuerId ||
-    existing.keyId !== d.keyId ||
-    existing.vendorNumber !== d.vendorNumber;
-
-  let nextPeriod = d.startPeriod || existing?.nextPeriod || "";
-  if (credentialsChanged) {
-    try {
-      const suggested = await suggestStartPeriod({ issuerId: d.issuerId, keyId: d.keyId, privateKey, vendorNumber: d.vendorNumber });
-      if (!nextPeriod) nextPeriod = suggested.start;
-    } catch (error) {
-      errorBack(`App Store Connect refused the key: ${error instanceof Error ? error.message : "unknown error"}`);
-    }
+  let savedId: string;
+  try {
+    savedId = (
+      await saveAppleAccount(accountId, {
+        label: text("label"),
+        issuerId: text("issuerId"),
+        keyId: text("keyId"),
+        vendorNumber: text("vendorNumber"),
+        companyId: text("companyId"),
+        itemName: text("itemName"),
+        vatTypeId: idField(formData, "vatTypeId"),
+        paymentAccountId: idField(formData, "paymentAccountId"),
+        paymentMethodId: idField(formData, "paymentMethodId"),
+        eiPaymentMethod: text("eiPaymentMethod"),
+        statement: text("statement"),
+        customer: {
+          name: text("customerName"),
+          vatNumber: text("customerVatNumber"),
+          address: text("customerAddress"),
+          zipCode: text("customerZipCode"),
+          city: text("customerCity"),
+          province: text("customerProvince"),
+          countryCode: text("customerCountryCode"),
+        },
+        startPeriod: text("startPeriod").trim() || undefined,
+        privateKey: uploaded || undefined,
+        dryRun: formData.get("dryRun") === "on",
+      })
+    ).id;
+  } catch (error) {
+    if (accountId) appleFailed(accountId, error);
+    redirect(`/admin/apple/new?error=${encodeURIComponent(serviceError(error))}`);
   }
-
-  const data = {
-    label: d.label,
-    issuerId: d.issuerId,
-    keyId: d.keyId,
-    vendorNumber: d.vendorNumber,
-    privateKeyEnc: encrypt(privateKey),
-    companyId: d.companyId || null,
-    dryRun: formData.get("dryRun") === "on",
-    itemName: d.itemName,
-    vatTypeId: d.vatTypeId,
-    paymentAccountId: d.paymentAccountId,
-    paymentMethodId: d.paymentMethodId,
-    eiPaymentMethod: d.eiPaymentMethod,
-    statement: d.statement,
-    customer: {
-      name: d.customerName,
-      vatNumber: d.customerVatNumber,
-      address: d.customerAddress,
-      zipCode: d.customerZipCode,
-      city: d.customerCity,
-      province: d.customerProvince,
-      countryCode: d.customerCountryCode.toUpperCase(),
-    },
-    nextPeriod,
-    lastError: null,
-  };
-  if (existing) {
-    await prisma.appleAccount.update({ where: { id: existing.id }, data });
-    appleBack(existing.id, "notice", "apple_saved");
-  }
-  const created = await prisma.appleAccount.create({ data });
-  // Apps and products sold so far, so apps can be assigned to projects before the first report.
-  await loadAppsAndProducts(created.id).catch((error) =>
-    console.warn("[fic-invoicing] could not read past Apple reports", error instanceof Error ? error.message : error),
-  );
-  appleBack(created.id, "notice", "apple_connected");
+  appleBack(savedId, "notice", accountId ? "apple_saved" : "apple_connected");
 }
 
 export async function checkAppleAccountAction(accountId: string): Promise<void> {
   await requireAdmin();
   let found: string[] = [];
   try {
-    found = (await checkAccount(accountId)).found;
+    found = (await checkAppleAccount(accountId)).found;
   } catch (error) {
-    appleBack(accountId, "error", `Check failed: ${error instanceof Error ? error.message : "unknown error"}`);
+    appleBack(accountId, "error", `Check failed: ${errorText(error)}`);
   }
   appleBack(accountId, "notice", found.length > 0 ? "apple_found" : "apple_nothing_new");
-}
-
-/** The account's apps, the products of the last two years of reports, and which app each belongs to. */
-async function loadAppsAndProducts(accountId: string): Promise<void> {
-  await discoverProducts(accountId);
-  await syncApps(accountId);
 }
 
 export async function discoverAppleProductsAction(accountId: string): Promise<void> {
   await requireAdmin();
   try {
-    await loadAppsAndProducts(accountId);
+    await discoverAppleProducts(accountId);
   } catch (error) {
-    appleBack(accountId, "error", `Could not read apps and reports: ${error instanceof Error ? error.message : "unknown error"}`);
+    appleBack(accountId, "error", `Could not read apps and reports: ${errorText(error)}`);
   }
   appleBack(accountId, "notice", "apple_products_found");
 }
 
 /**
  * Assigns apps (`app_<id>`) and products without an app (`product_<id>`) to projects; an empty
- * value leaves it unassigned.
+ * value leaves it unassigned. A field that is not in the form leaves its row as it is.
  */
 export async function assignAppleProductsAction(accountId: string, formData: FormData): Promise<void> {
   await requireAdmin();
-  const projectIds = new Set((await prisma.project.findMany({ select: { id: true } })).map((p) => p.id));
-  const valueOf = (name: string): string | null | undefined => {
-    const value = formData.get(name);
-    if (value === null) return undefined;
-    const id = String(value);
-    return id && projectIds.has(id) ? id : id ? undefined : null;
-  };
-  const text = (name: string, max: number) => {
-    const value = formData.get(name);
-    return value === null ? undefined : String(value).trim().slice(0, max) || null;
-  };
-  // Only the rows that change, in one transaction.
-  const writes: Prisma.PrismaPromise<unknown>[] = [];
-  const apps = await prisma.appleApp.findMany({
-    where: { accountId },
-    select: { id: true, projectId: true, invoiceItemName: true, invoiceDescription: true },
-  });
-  for (const app of apps) {
-    const projectId = valueOf(`app_${app.id}`);
-    const invoiceItemName = text(`appItem_${app.id}`, 191);
-    const invoiceDescription = text(`appDescription_${app.id}`, 1000);
-    const data = {
-      ...(projectId !== undefined && projectId !== app.projectId ? { projectId } : {}),
-      ...(invoiceItemName !== undefined && invoiceItemName !== app.invoiceItemName ? { invoiceItemName } : {}),
-      ...(invoiceDescription !== undefined && invoiceDescription !== app.invoiceDescription ? { invoiceDescription } : {}),
-    };
-    if (Object.keys(data).length > 0) writes.push(prisma.appleApp.update({ where: { id: app.id }, data }));
+  const apps = new Map<string, { appId: string; projectId?: string | null; invoiceItemName?: string | null; invoiceDescription?: string | null }>();
+  const products: { productId: string; projectId: string | null }[] = [];
+  const appRow = (appId: string) => apps.get(appId) ?? apps.set(appId, { appId }).get(appId)!;
+  for (const [name, value] of formData.entries()) {
+    if (typeof value !== "string") continue;
+    if (name.startsWith("app_")) appRow(name.slice(4)).projectId = value || null;
+    else if (name.startsWith("appItem_")) appRow(name.slice(8)).invoiceItemName = value.trim().slice(0, 191) || null;
+    else if (name.startsWith("appDescription_")) appRow(name.slice(15)).invoiceDescription = value.trim().slice(0, 1000) || null;
+    else if (name.startsWith("product_")) products.push({ productId: name.slice(8), projectId: value || null });
   }
-  for (const product of await prisma.appleProduct.findMany({ where: { accountId }, select: { id: true, projectId: true } })) {
-    const projectId = valueOf(`product_${product.id}`);
-    if (projectId !== undefined && projectId !== product.projectId) {
-      writes.push(prisma.appleProduct.update({ where: { id: product.id }, data: { projectId } }));
-    }
+  try {
+    await assignAppleProducts(accountId, { apps: [...apps.values()], products });
+  } catch (error) {
+    appleFailed(accountId, error);
   }
-  if (writes.length > 0) await prisma.$transaction(writes);
   appleBack(accountId, "notice", "apple_products_saved");
 }
 
@@ -506,40 +415,24 @@ function euroCents(raw: string): number | null {
   return Math.round(Number(clean) * 100);
 }
 
-/** Issues the invoice to Apple for a report: one `amount_<projectId>` field per project of the report. */
+/** Issues the invoice to Apple for a report: one `amount_<group key>` field per group of the report. */
 export async function issueAppleInvoiceAction(accountId: string, reportId: string, formData: FormData): Promise<void> {
   await requireAdmin();
-  const account = await prisma.appleAccount.findUnique({ where: { id: accountId }, include: APPLE_ACCOUNT_INCLUDE });
-  if (!account) redirect("/admin/apple");
-  const report = await prisma.appStoreReport.findFirst({ where: { id: reportId, accountId } });
-  if (!report) appleBack(accountId, "error", "Report not found.");
-  const groups = groupReport(report.lines as unknown as ReportLine[], await productsWithProjects(accountId), undefined);
-  if (groups.unassigned.length > 0) appleBack(accountId, "error", "Assign every product of the report to a project first.");
-
-  const lines = [];
-  for (const group of groups.groups) {
-    const amountCents = euroCents(String(formData.get(`amount_${group.key}`) ?? ""));
-    if (!amountCents || amountCents <= 0) {
-      appleBack(accountId, "error", `Type the amount in euro for ${group.appName ?? group.projectName}, for example 1,18.`);
-    }
-    lines.push({
-      projectId: group.projectId,
-      appName: group.projectName,
-      itemName: group.itemName,
-      description: group.description,
-      amountCents,
-    });
+  // An amount that is not a number is passed as 0: the service refuses it, naming the group.
+  const amounts: Record<string, number> = {};
+  for (const [name, value] of formData.entries()) {
+    if (name.startsWith("amount_")) amounts[name.slice(7)] = euroCents(String(value)) ?? 0;
   }
-  const date = String(formData.get("date") ?? "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) appleBack(accountId, "error", "Pick the invoice date.");
-  const transactionId = String(formData.get("transactionId") ?? "").trim().slice(0, 60) || null;
-
   let notice = "apple_issued";
   try {
-    const invoice = await issueAppStoreInvoice(account, reportId, { lines, date, transactionId });
+    const invoice = await issueAppleInvoice(accountId, reportId, {
+      amounts,
+      date: String(formData.get("date") ?? ""),
+      transactionId: String(formData.get("transactionId") ?? ""),
+    });
     if (invoice.status === "FAILED") notice = "apple_failed";
   } catch (error) {
-    appleBack(accountId, "error", error instanceof Error ? error.message : "Could not issue the invoice");
+    appleBack(accountId, "error", errorText(error, "Could not issue the invoice"));
   }
   appleBack(accountId, "notice", notice);
 }
@@ -547,45 +440,21 @@ export async function issueAppleInvoiceAction(accountId: string, reportId: strin
 /** Marks a report as invoiced by hand, or (undo) ready again. */
 export async function setAppleReportDismissedAction(accountId: string, reportId: string, dismissed: boolean): Promise<void> {
   await requireAdmin();
-  await prisma.appStoreReport.updateMany({
-    where: { id: reportId, accountId, invoiceId: null },
-    data: { status: dismissed ? "DISMISSED" : "READY" },
-  });
+  try {
+    await setAppleReportDismissed(accountId, reportId, dismissed);
+  } catch (error) {
+    appleFailed(accountId, error);
+  }
   appleBack(accountId, "notice", dismissed ? "apple_dismissed" : "apple_restored");
 }
 
 /** Removes an Apple account that has no invoices; its reports and products go with it. */
 export async function removeAppleAccountAction(accountId: string): Promise<void> {
   await requireAdmin();
-  if ((await prisma.invoice.count({ where: { appleAccountId: accountId } })) > 0) {
-    appleBack(accountId, "error", "This account has invoices to Apple, kept for the record: it cannot be removed.");
+  try {
+    await removeAppleAccount(accountId);
+  } catch (error) {
+    appleFailed(accountId, error);
   }
-  await prisma.appleAccount.delete({ where: { id: accountId } });
   redirect("/admin/apple?notice=apple_removed");
-}
-
-export async function retryAppleInvoiceAction(accountId: string, invoiceId: string, formData?: FormData): Promise<void> {
-  await requireAdmin();
-  const account = await prisma.appleAccount.findUniqueOrThrow({ where: { id: accountId }, include: APPLE_ACCOUNT_INCLUDE });
-  let notice = "retried";
-  try {
-    const invoice = await retryAppleInvoice(account, invoiceId);
-    if (invoice.status === "FAILED") notice = "retry_failed";
-  } catch (error) {
-    notice = error instanceof ApiError ? `retry_error:${error.code}:${error.message}` : "retry_error";
-  }
-  redirect(invoicesReturnPath(null, formData, notice));
-}
-
-export async function deleteAppleInvoiceAction(accountId: string, invoiceId: string, formData?: FormData): Promise<void> {
-  await requireAdmin();
-  const account = await prisma.appleAccount.findUniqueOrThrow({ where: { id: accountId }, include: APPLE_ACCOUNT_INCLUDE });
-  let notice = "deleted";
-  try {
-    await deleteAppleInvoice(account, invoiceId);
-  } catch (error) {
-    if (!(error instanceof ApiError)) console.error("[fic-invoicing] unexpected error while deleting invoice", invoiceId, error);
-    notice = error instanceof ApiError ? `delete_error:${error.code}:${error.message}` : "delete_error";
-  }
-  redirect(invoicesReturnPath(null, formData, notice));
 }

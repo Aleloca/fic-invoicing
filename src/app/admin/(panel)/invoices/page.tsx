@@ -1,35 +1,18 @@
-import type { InvoiceStatus, Prisma } from "@prisma/client";
+import type { InvoiceStatus } from "@prisma/client";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { STATUS_INFO, StatusLegend } from "@/components/badges";
 import { InvoiceActions, invoiceNotice } from "@/components/invoice-actions";
-import { INVOICE_ROW_SELECT, InvoiceTable } from "@/components/invoice-table";
+import { InvoiceTable, toInvoiceRow } from "@/components/invoice-table";
 import { Notices } from "@/components/notices";
+import { listInvoices, PAGE_SIZE } from "@/lib/admin/invoices";
 import { euros } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 
 export const metadata: Metadata = { title: "Invoices" };
 
 const STATUSES: InvoiceStatus[] = ["ISSUED", "PENDING", "FAILED", "DELETED"];
-const PAGE_SIZE = 50;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-/** UTC instant of 00:00 in Rome on the given yyyy-mm-dd day. */
-function romeMidnight(day: string): Date {
-  const utcGuess = new Date(`${day}T00:00:00Z`);
-  const part = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Rome", timeZoneName: "shortOffset" })
-    .formatToParts(utcGuess)
-    .find((p) => p.type === "timeZoneName")?.value;
-  const match = part?.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
-  const offsetMinutes = match ? (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3] ?? 0)) : 0;
-  return new Date(utcGuess.getTime() - offsetMinutes * 60_000);
-}
-
-function nextDay(day: string): string {
-  const d = new Date(`${day}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
-}
 
 function romeToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(new Date());
@@ -72,33 +55,8 @@ export default async function AllInvoicesPage({
   const to = query.to && DAY.test(query.to) ? query.to : undefined;
   const page = Math.max(1, Number.parseInt(query.page ?? "1", 10) || 1);
 
-  const scope: Prisma.InvoiceWhereInput = {
-    ...(projectId ? { projectId } : {}),
-    ...(from || to
-      ? { createdAt: { ...(from ? { gte: romeMidnight(from) } : {}), ...(to ? { lt: romeMidnight(nextDay(to)) } : {}) } }
-      : {}),
-  };
-  // "All" leaves deleted invoices out: they only show under their own tab.
-  const where: Prisma.InvoiceWhereInput = { ...scope, status: status ?? { not: "DELETED" } };
-
-  const [invoices, total, counts, issued] = await Promise.all([
-    prisma.invoice.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      take: PAGE_SIZE,
-      skip: (page - 1) * PAGE_SIZE,
-      select: { ...INVOICE_ROW_SELECT, project: { select: { id: true, name: true } }, appleAccount: { select: { id: true, label: true } } },
-    }),
-    prisma.invoice.count({ where }),
-    prisma.invoice.groupBy({ by: ["status"], where: scope, _count: { _all: true } }),
-    prisma.invoice.aggregate({
-      where: { ...scope, status: "ISSUED", dryRun: false },
-      _count: { _all: true },
-      _sum: { amountCents: true, stampDutyCents: true },
-    }),
-  ]);
-  const countBy = new Map(counts.map((c) => [c.status, c._count._all]));
-  const all = counts.filter((c) => c.status !== "DELETED").reduce((sum, c) => sum + c._count._all, 0);
+  const { invoices, counts, live: issued, total } = await listInvoices({ projectId, status, from, to, page });
+  const all = STATUSES.filter((s) => s !== "DELETED").reduce((sum, s) => sum + counts[s], 0);
   const { notice, error } = invoiceNotice(query.notice);
 
   const href = (over: Partial<Record<"status" | "project" | "from" | "to" | "page", string | undefined>>) => {
@@ -167,20 +125,20 @@ export default async function AllInvoicesPage({
         </Link>
         {STATUSES.map((s) => (
           <Link key={s} href={href({ status: s })} className="status-tab" aria-current={status === s ? "true" : undefined}>
-            {STATUS_INFO[s].label} <span className="count">{countBy.get(s) ?? 0}</span>
+            {STATUS_INFO[s].label} <span className="count">{counts[s]}</span>
           </Link>
         ))}
       </nav>
 
       <p className="totals">
         <span>
-          Real invoices issued: <strong>{issued._count._all}</strong>
+          Real invoices issued: <strong>{issued.count}</strong>
         </span>
         <span>
-          Amount: <strong>{euros(issued._sum.amountCents ?? 0)}</strong>
+          Amount: <strong>{euros(issued.amountCents)}</strong>
         </span>
         <span>
-          Stamp duty: <strong>{euros(issued._sum.stampDutyCents ?? 0)}</strong>
+          Stamp duty: <strong>{euros(issued.stampDutyCents)}</strong>
         </span>
         <span className="hint">Dry runs, failed and deleted invoices are not counted.</span>
       </p>
@@ -201,7 +159,7 @@ export default async function AllInvoicesPage({
         </div>
       ) : (
         <InvoiceTable
-          invoices={invoices}
+          invoices={invoices.map(toInvoiceRow)}
           showProject
           actions={(inv) =>
             inv.project || inv.appleAccount ? (

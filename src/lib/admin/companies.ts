@@ -1,4 +1,3 @@
-import { Prisma } from "@prisma/client";
 import { ApiError } from "../errors";
 import { parseStatementOverrides } from "../fiscal/statements";
 import { prisma } from "../prisma";
@@ -56,9 +55,7 @@ export async function updateCompany(id: string, input: Partial<CompanySettings>)
     where: { id },
     data: {
       ...data,
-      ...(fiscalStatements !== undefined
-        ? { fiscalStatements: fiscalStatements === null ? Prisma.DbNull : statementsToDb(fiscalStatements) }
-        : {}),
+      ...(fiscalStatements !== undefined ? { fiscalStatements: statementsToDb(fiscalStatements) } : {}),
     },
   });
   return getCompanyDetail(id);

@@ -5,14 +5,14 @@ import { notFound } from "next/navigation";
 import { STATUS_INFO, StatusLegend } from "@/components/badges";
 import { ArrowLeft } from "@/components/icons";
 import { InvoiceActions, invoiceNotice } from "@/components/invoice-actions";
-import { INVOICE_ROW_SELECT, InvoiceTable } from "@/components/invoice-table";
+import { InvoiceTable, toInvoiceRow } from "@/components/invoice-table";
 import { Notices } from "@/components/notices";
+import { listInvoices, PAGE_SIZE } from "@/lib/admin/invoices";
 import { prisma } from "@/lib/prisma";
 
 export const metadata: Metadata = { title: "Invoices" };
 
 const STATUSES: InvoiceStatus[] = ["ISSUED", "PENDING", "FAILED", "DELETED"];
-const PAGE_SIZE = 50;
 
 export default async function InvoicesPage({
   params,
@@ -28,21 +28,8 @@ export default async function InvoicesPage({
 
   const status = STATUSES.find((s) => s === query.status);
   const page = Math.max(1, Number.parseInt(query.page ?? "1", 10) || 1);
-  // "All" leaves deleted invoices out: they only show under their own tab.
-  const where = { projectId: project.id, status: status ?? { not: "DELETED" as const } };
-  const [invoices, total, counts] = await Promise.all([
-    prisma.invoice.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      take: PAGE_SIZE,
-      skip: (page - 1) * PAGE_SIZE,
-      select: INVOICE_ROW_SELECT,
-    }),
-    prisma.invoice.count({ where }),
-    prisma.invoice.groupBy({ by: ["status"], where: { projectId: project.id }, _count: { _all: true } }),
-  ]);
-  const countBy = new Map(counts.map((c) => [c.status, c._count._all]));
-  const all = counts.filter((c) => c.status !== "DELETED").reduce((sum, c) => sum + c._count._all, 0);
+  const { invoices, counts, total } = await listInvoices({ projectId: project.id, status, page });
+  const all = STATUSES.filter((s) => s !== "DELETED").reduce((sum, s) => sum + counts[s], 0);
   const { notice, error } = invoiceNotice(query.notice);
   const base = `/admin/projects/${project.id}/invoices`;
   const href = (s?: InvoiceStatus, p?: number) => {
@@ -76,7 +63,7 @@ export default async function InvoicesPage({
         </Link>
         {STATUSES.map((s) => (
           <Link key={s} href={href(s)} className="status-tab" aria-current={status === s ? "true" : undefined}>
-            {STATUS_INFO[s].label} <span className="count">{countBy.get(s) ?? 0}</span>
+            {STATUS_INFO[s].label} <span className="count">{counts[s]}</span>
           </Link>
         ))}
       </nav>
@@ -92,7 +79,7 @@ export default async function InvoicesPage({
         </div>
       ) : (
         <InvoiceTable
-          invoices={invoices}
+          invoices={invoices.map(toInvoiceRow)}
           actions={(inv) => (
             <InvoiceActions inv={inv} owner={{ projectId: project.id }} returnTo={href(status, page)} />
           )}

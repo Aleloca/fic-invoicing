@@ -1,6 +1,7 @@
 import type { CustomerCategory, InvoiceStatus } from "@prisma/client";
 import Link from "next/link";
 import { StatusMark } from "./badges";
+import type { InvoiceListItem } from "@/lib/admin/invoices";
 import { CATEGORY_LABELS, dateTime, euros } from "@/lib/format";
 
 export interface InvoiceRow {
@@ -42,6 +43,30 @@ export const INVOICE_ROW_SELECT = {
   sdiError: true,
   deletedAt: true,
 } as const;
+
+/** A row of the invoice list service, as the table shows it. */
+export function toInvoiceRow(item: InvoiceListItem): InvoiceRow {
+  return {
+    id: item.id,
+    createdAt: new Date(item.createdAt),
+    status: item.status,
+    externalRef: item.externalRef,
+    customerCategory: item.customerCategory,
+    amountCents: item.amountCents,
+    stampDutyCents: item.stampDutyCents,
+    ficNumber: item.number,
+    ficDocumentId: item.ficDocumentId,
+    dryRun: item.dryRun,
+    attempts: item.attempts,
+    errorMessage: item.errorMessage,
+    outcomeUnknown: item.outcomeUnknown,
+    sdiSentAt: item.sdi.sentAt ? new Date(item.sdi.sentAt) : null,
+    sdiError: item.sdi.error,
+    deletedAt: item.deletedAt ? new Date(item.deletedAt) : null,
+    project: item.projectId && item.projectName ? { id: item.projectId, name: item.projectName } : null,
+    appleAccount: item.appleAccountId && item.appleAccountLabel ? { id: item.appleAccountId, label: item.appleAccountLabel } : null,
+  };
+}
 
 function Details({ inv }: { inv: InvoiceRow }) {
   return (

@@ -91,4 +91,20 @@ describe.skipIf(!hasTestDb)("admin services (integration)", () => {
     expect(stored.apiKeyHash).toBe(hashApiKey(rotated.apiKey));
     expect(stored.apiKeyHash).not.toBe(hashApiKey(apiKey));
   });
+
+  it("refuses statements over 2000 characters instead of truncating them", async () => {
+    const { project } = await createProject();
+    const long = "x".repeat(2001);
+    const error = await rejection(updateProject(project.id, { fiscalStatements: { IT_PRIVATE: long } }));
+    expect(error.code).toBe("validation_error");
+    expect((await rejection(updateCompany(project.companyId!, { fiscalStatements: { IT_PRIVATE: long } }))).code).toBe("validation_error");
+  });
+
+  it("refuses unknown keys in service input", async () => {
+    const { project } = await createProject();
+    const error = await rejection(updateProject(project.id, { nope: 1 } as never));
+    expect(error.code).toBe("validation_error");
+    expect((await rejection(updateProject(project.id, { overrides: { nope: 1 } } as never))).code).toBe("validation_error");
+    expect((await rejection(updateCompany(project.companyId!, { nope: 1 } as never))).code).toBe("validation_error");
+  });
 });
