@@ -78,12 +78,18 @@ export const isDay = (value: string): boolean => day.safeParse(value).success;
 
 export const invoiceFilterSchema = z
   .object({
-    projectId: z.string().optional(),
-    appleAccountId: z.string().optional(),
-    status: z.enum(STATUSES).optional(),
-    from: day.optional(),
-    to: day.optional(),
-    page: z.number().int("Must be a positive integer").min(1, "Must be a positive integer").max(MAX_PAGE, `At most ${MAX_PAGE}`).optional(),
+    projectId: z.string().optional().describe("Only invoices of this project (from list_projects)"),
+    appleAccountId: z.string().optional().describe("Only invoices to Apple of this Apple account (from list_apple_accounts)"),
+    status: z.enum(STATUSES).optional().describe("Only invoices in this status; DELETED ones show only with this filter"),
+    from: day.optional().describe("First day, YYYY-MM-DD (Europe/Rome)"),
+    to: day.optional().describe("Last day, YYYY-MM-DD (Europe/Rome)"),
+    page: z
+      .number()
+      .int("Must be a positive integer")
+      .min(1, "Must be a positive integer")
+      .max(MAX_PAGE, `At most ${MAX_PAGE}`)
+      .optional()
+      .describe("Page number, 50 invoices per page, from 1"),
   })
   .strict();
 

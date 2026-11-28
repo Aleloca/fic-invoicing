@@ -79,6 +79,20 @@ describe.skipIf(!hasTestDb)("MCP endpoint (integration)", () => {
     expect(tools).toHaveLength(ALL_TOOLS.length);
     expect([...byName.keys()].sort()).toEqual(
       [
+        "assign_apple_products",
+        "get_apple_account",
+        "get_apple_key_upload_link",
+        "get_security_status",
+        "list_apple_accounts",
+        "remove_apple_account",
+        "revoke_connected_app",
+        "save_apple_account",
+        "set_apple_account_dry_run",
+        "set_apple_account_live",
+        "set_apple_report_dismissed",
+        "issue_apple_invoice",
+        "discover_apple_products",
+        "check_apple_account",
         "confirm_not_in_fic",
         "create_project",
         "delete_invoice",
