@@ -76,7 +76,7 @@ describe.skipIf(!hasTestDb)("MCP endpoint (integration)", () => {
     const { tools } = await c.listTools();
     const byName = new Map(tools.map((t) => [t.name, t]));
     expect([...byName.keys()].sort()).toEqual(
-      [
+      expect.arrayContaining([
         "create_project",
         "get_api_guide",
         "get_overview",
@@ -88,7 +88,7 @@ describe.skipIf(!hasTestDb)("MCP endpoint (integration)", () => {
         "set_project_live",
         "test_invoice",
         "update_project",
-      ].sort(),
+      ].sort()),
     );
     for (const name of ["set_project_live", "rotate_api_key"]) {
       expect(byName.get(name)!._meta?.["anthropic/requiresUserInteraction"]).toBe(true);

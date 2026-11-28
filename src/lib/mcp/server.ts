@@ -2,11 +2,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import pkg from "../../../package.json";
 import { registerTools, type ToolDef } from "./define";
+import { tools as companyTools } from "./tools/companies";
+import { tools as ficTools } from "./tools/fic";
+import { tools as invoiceTools } from "./tools/invoices";
 import { tools as overviewTools } from "./tools/overview";
 import { tools as projectTools } from "./tools/projects";
 
 /** Every tool exposed by the server. Later tool modules are appended here. */
-export const ALL_TOOLS: ToolDef[] = [...overviewTools, ...projectTools];
+export const ALL_TOOLS: ToolDef[] = [...overviewTools, ...projectTools, ...ficTools, ...companyTools, ...invoiceTools];
 
 // Content required by docs/superpowers/specs/2026-11-28-mcp-plugin-design.md, section 3 (server `instructions`).
 const INSTRUCTIONS = [
