@@ -7,6 +7,10 @@ import { PROJECT_INCLUDE, type ProjectWithCompany } from "@/lib/projects/config"
 export const hasTestDb = Boolean(process.env.TEST_DATABASE_URL);
 
 export async function resetDb(): Promise<void> {
+  await prisma.oAuthToken.deleteMany();
+  await prisma.oAuthGrant.deleteMany();
+  await prisma.oAuthCode.deleteMany();
+  await prisma.oAuthClient.deleteMany();
   await prisma.appStoreReport.deleteMany();
   await prisma.invoice.deleteMany();
   await prisma.appleAccount.deleteMany();

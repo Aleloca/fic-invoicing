@@ -355,3 +355,85 @@ model AdminPasskey {
 
   @@map("admin_passkeys")
 }
+
+enum OAuthClientKind {
+  /// Client ID Metadata Document: the client_id is an https URL whose document is fetched and cached.
+  CIMD
+  /// Dynamic Client Registration (RFC 7591).
+  DCR
+}
+
+enum OAuthTokenKind {
+  ACCESS
+  REFRESH
+}
+
+/// An OAuth client of the MCP server: a DCR registration or a cached CIMD document.
+model OAuthClient {
+  id           String          @id @default(cuid())
+  clientId     String          @unique @db.VarChar(512)
+  kind         OAuthClientKind
+  clientName   String
+  /// string[]
+  redirectUris Json
+  /// CIMD: when the document was last fetched.
+  fetchedAt    DateTime?
+  /// CIMD: the cached document is used until then.
+  cacheUntil   DateTime?
+  createdAt    DateTime        @default(now())
+
+  @@map("oauth_clients")
+}
+
+/// A single-use authorization code (60 s). Only its sha256 is stored.
+model OAuthCode {
+  id            String    @id @default(cuid())
+  codeHash      String    @unique @db.Char(64)
+  clientId      String    @db.VarChar(512)
+  clientName    String
+  redirectUri   String    @db.Text
+  /// PKCE S256 challenge.
+  codeChallenge String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  /// The grant created when the code was exchanged: revoked if the code is presented again.
+  grantId       String?
+
+  @@map("oauth_codes")
+}
+
+/// One authorization of an OAuth client (one per consent). Revoking it kills all its tokens.
+model OAuthGrant {
+  id             String       @id @default(cuid())
+  clientId       String       @db.VarChar(512)
+  clientName     String
+  /// AdminSecurity.sessionVersion at issue time: a different current version invalidates the grant.
+  sessionVersion Int
+  /// HMAC of ADMIN_PASSWORD keyed with SESSION_SECRET: changing either invalidates the grant.
+  passwordMac    String
+  createdAt      DateTime     @default(now())
+  lastUsedAt     DateTime?
+  lastIp         String?
+  /// Sliding: pushed 30 days ahead on every use.
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  tokens         OAuthToken[]
+
+  @@map("oauth_grants")
+}
+
+/// An access (1 h) or rotating refresh token. Only its sha256 is stored.
+model OAuthToken {
+  id        String         @id @default(cuid())
+  grantId   String
+  grant     OAuthGrant     @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  kind      OAuthTokenKind
+  tokenHash String         @unique @db.Char(64)
+  expiresAt DateTime
+  /// Refresh tokens: when it was exchanged for a new pair. Presenting it again revokes the grant.
+  rotatedAt DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([grantId])
+  @@map("oauth_tokens")
+}
