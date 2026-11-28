@@ -1,0 +1,16 @@
+{
+  "name": "fic-invoicing",
+  "version": "0.1.0",
+  "description": "Administer a fic-invoicing instance from Claude Code: guided setup of invoicing for an app, projects, Fatture in Cloud companies, invoices and Apple payouts.",
+  "userConfig": {
+    "fic_invoicing_url": {
+      "type": "string",
+      "title": "fic-invoicing URL",
+      "description": "Base URL of your instance, for example https://invoices.example.com",
+      "required": true
+    }
+  },
+  "mcpServers": {
+    "fic-invoicing": { "type": "http", "url": "${user_config.fic_invoicing_url}/api/mcp" }
+  }
+}

@@ -199,6 +199,10 @@ Codes: \`unauthorized\`, \`forbidden\`, \`not_found\`, \`invalid_json\`, \`valid
 - **Rate limit.** Requests per minute per API key are limited (60 by default). Over the limit you get \`429\` with \`Retry-After\`.
 - **Personal data.** After an invoice is issued the stored customer data is deleted by default.
 
+## Claude Code
+
+Coding agents can also administer this instance through its MCP server at \`${baseUrl}/api/mcp\`, with the fic-invoicing plugin for Claude Code (\`/plugin marketplace add Aleloca/fic-invoicing\`). Its \`setup-invoicing\` skill sets up an app's integration step by step.
+
 ## Not tax advice
 
 The fiscal statements, stamp duty rule and VAT handling are common setups for Italian sole traders. Check the project's settings with an accountant before sending real invoices.

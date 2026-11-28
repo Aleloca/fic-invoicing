@@ -41,6 +41,7 @@ fiscal wording, country mapping, retries and idempotency each time. This service
 - OAuth tokens encrypted at rest (AES-256-GCM); token refresh serialized per Fatture in Cloud account with a database row lock, because Fatture in Cloud rotates refresh tokens.
 - Admin panel: projects, Fatture in Cloud accounts and companies, company defaults and per-project overrides with dropdowns for VAT types, payment accounts and methods, invoice lists (per project and across projects) with retry and deletion of invoices not sent to SDI, and an API reference page that can be copied or downloaded as Markdown for coding agents.
 - Customer personal data is not kept after success (configurable).
+- Claude Code plugin: a remote MCP server on each instance (`/api/mcp`, protected by its own sign-in) and a guided setup skill. See [Use it from Claude Code](#use-it-from-claude-code).
 - Two-factor sign-in for the admin panel: after the password, a passkey (Face ID, Touch ID, Windows Hello, security key) or a code from an authenticator app, with one-time recovery codes. See [Admin sign-in](#admin-sign-in).
 
 ## Quickstart (Docker Compose)
@@ -260,6 +261,36 @@ The row is kept for audit: `status` becomes `DELETED`, `deletedAt` is set, `numb
 In the panel, deleted invoices only show under the *Deleted* tab.
 
 Deleting an invoice that is not the latest of its numeration leaves a gap in the numbering.
+
+## Use it from Claude Code
+
+Each instance exposes an MCP server at `/api/mcp`. The plugin in this repository points Claude Code at it and adds two skills: `setup-invoicing` (guided setup of invoicing for the app in the current repository) and `fic-invoicing` (day-to-day use).
+
+```
+/plugin marketplace add Aleloca/fic-invoicing
+/plugin install fic-invoicing@fic-invoicing
+```
+
+Claude Code asks for the base URL of your instance (for example `https://invoices.example.com`).
+
+**Sign-in.** On the first tool call Claude Code opens the browser on your instance. You sign in with the admin password and a second factor (passkey or authenticator code), then approve the connection. Two-factor sign-in must be turned on (see [Admin sign-in](#admin-sign-in)): without it the connection is refused.
+
+**What the tools can do:**
+
+- Overview of the instance and the API integration guide.
+- Projects: create, configure, select the company, rotate the API key, switch dry run and live, send test invoices.
+- Fatture in Cloud: connect, reconnect and disconnect accounts, list companies, read the VAT types and payment methods, edit company defaults.
+- Invoices: list, inspect, retry, confirm as not created, delete.
+- Apple App Store payouts: accounts, products, reports and invoices. The `.p8` key is uploaded through a panel link, not through the chat.
+- Security: read the second-factor status and revoke connected apps.
+
+Going live is a separate tool that always asks for confirmation, as do other destructive actions. Fiscal choices are never made by the agent: it shows the options and asks.
+
+**Panel only.** Second-factor settings (passkeys, authenticator app, recovery codes) cannot be changed through MCP.
+
+**Revocation.** Open the Security page and use *Connected apps* to revoke a connection. Changing `ADMIN_PASSWORD` or `SESSION_SECRET` revokes every connection.
+
+**Reverse proxy.** The sign-in uses `/.well-known/*` and `/oauth/*` next to `/api/mcp`. If you put the app behind a reverse proxy, all of these paths must reach the app.
 
 ## Fiscal logic
 

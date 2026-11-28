@@ -1,0 +1,11 @@
+{
+  "name": "fic-invoicing",
+  "owner": { "name": "Aleloca" },
+  "plugins": [
+    {
+      "name": "fic-invoicing",
+      "source": "./plugin",
+      "description": "Administer a fic-invoicing instance from Claude Code: guided setup of invoicing for an app, projects, Fatture in Cloud companies, invoices and Apple payouts."
+    }
+  ]
+}

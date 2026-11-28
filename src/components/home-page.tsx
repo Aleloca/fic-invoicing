@@ -53,6 +53,7 @@ const HANDLES: { title: string; items: React.ReactNode[] }[] = [
       <>OAuth tokens encrypted at rest, refresh serialized per account.</>,
       <>Optional automatic sending to SDI; courtesy PDF download.</>,
       <>Customer personal data dropped after success (configurable).</>,
+      <>Claude Code plugin: administer the instance and set up an app&apos;s invoicing from your terminal.</>,
     ],
   },
 ];
