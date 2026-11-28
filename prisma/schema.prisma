@@ -387,17 +387,23 @@ model OAuthClient {
 
 /// A single-use authorization code (60 s). Only its sha256 is stored.
 model OAuthCode {
-  id            String    @id @default(cuid())
-  codeHash      String    @unique @db.Char(64)
-  clientId      String    @db.VarChar(512)
-  clientName    String
-  redirectUri   String    @db.Text
+  id             String    @id @default(cuid())
+  codeHash       String    @unique @db.Char(64)
+  clientId       String    @db.VarChar(512)
+  clientName     String
+  redirectUri    String    @db.Text
   /// PKCE S256 challenge.
-  codeChallenge String
-  expiresAt     DateTime
-  usedAt        DateTime?
+  codeChallenge  String
+  /// RFC 8707 resource requested at authorization, if any.
+  resource       String?   @db.VarChar(512)
+  /// AdminSecurity.sessionVersion at consent time: the exchange fails if it changed.
+  sessionVersion Int
+  /// passwordMac() at consent time: the exchange fails if it changed.
+  passwordMac    String
+  expiresAt      DateTime
+  usedAt         DateTime?
   /// The grant created when the code was exchanged: revoked if the code is presented again.
-  grantId       String?
+  grantId        String?
 
   @@map("oauth_codes")
 }

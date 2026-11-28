@@ -22,8 +22,10 @@ const CLIENT = "https://client.example/oauth/metadata.json";
 const REDIRECT = "http://localhost:4567/callback";
 const DAY_MS = 86_400_000;
 
-async function newCode(): Promise<string> {
-  return issueCode({ clientId: CLIENT, clientName: "Test client", redirectUri: REDIRECT, codeChallenge: CHALLENGE });
+const RESOURCE = "http://localhost:3000/api/mcp";
+
+async function newCode(resource?: string | null): Promise<string> {
+  return issueCode({ clientId: CLIENT, clientName: "Test client", redirectUri: REDIRECT, codeChallenge: CHALLENGE, resource });
 }
 
 function exchange(code: string, overrides: Partial<Parameters<typeof exchangeCode>[0]> = {}): Promise<TokenSet> {
@@ -104,6 +106,47 @@ describe.skipIf(!hasTestDb)("OAuth grants (integration)", () => {
     await expectOAuthError(exchange(code), "invalid_grant");
   });
 
+  it("rejects a code when the session version changed after consent", async () => {
+    const code = await newCode();
+    await bumpSessionVersion();
+    await expectOAuthError(exchange(code), "invalid_grant");
+    expect(await prisma.oAuthGrant.count()).toBe(0);
+  });
+
+  it("rejects a code when the admin password changed after consent", async () => {
+    const code = await newCode();
+    const saved = process.env.ADMIN_PASSWORD;
+    process.env.ADMIN_PASSWORD = "a-new-admin-password";
+    try {
+      await expectOAuthError(exchange(code), "invalid_grant");
+    } finally {
+      process.env.ADMIN_PASSWORD = saved;
+    }
+    expect(await prisma.oAuthGrant.count()).toBe(0);
+  });
+
+  it("burns pending codes on revokeAllGrants", async () => {
+    const code = await newCode();
+    await revokeAllGrants();
+    await expectOAuthError(exchange(code), "invalid_grant");
+    expect(await prisma.oAuthGrant.count()).toBe(0);
+  });
+
+  it("burns the client's pending codes on revokeGrant", async () => {
+    const tokens = await authorize();
+    const pending = await newCode();
+    await revokeGrant((await verifyAccessToken(tokens.access_token))!.grantId);
+    await expectOAuthError(exchange(pending), "invalid_grant");
+  });
+
+  it("checks the resource against the authorization request", async () => {
+    await expectOAuthError(exchange(await newCode(RESOURCE), { resource: "https://other.example/api/mcp" }), "invalid_target");
+    expect(await verifyAccessToken((await exchange(await newCode(RESOURCE), { resource: RESOURCE })).access_token)).not.toBeNull();
+    // Either side may omit it.
+    expect(await exchange(await newCode(RESOURCE))).toMatchObject({ token_type: "Bearer" });
+    expect(await exchange(await newCode(null), { resource: RESOURCE })).toMatchObject({ token_type: "Bearer" });
+  });
+
   it("rotates refresh tokens and revokes the grant on reuse", async () => {
     const first = await authorize();
     const second = await refreshTokens({ refreshToken: first.refresh_token, clientId: CLIENT, ip: "10.0.0.2" });
@@ -133,7 +176,7 @@ describe.skipIf(!hasTestDb)("OAuth grants (integration)", () => {
       refreshTokens({ refreshToken: tokens.refresh_token, clientId: CLIENT, ip: null }),
     ]);
     const fulfilled = results.filter((r) => r.status === "fulfilled");
-    expect(fulfilled.length).toBeLessThanOrEqual(1);
+    expect(fulfilled).toHaveLength(1);
     for (const r of results) {
       if (r.status === "rejected") {
         expect(r.reason).toBeInstanceOf(OAuthError);

@@ -98,8 +98,8 @@ async function revokeInTx(tx: Prisma.TransactionClient, grantId: string, now: Da
  */
 type Outcome = { ok: TokenSet } | { error: OAuthError };
 
-function fail(message: string): Outcome {
-  return { error: new OAuthError("invalid_grant", message) };
+function fail(message: string, code: OAuthErrorCode = "invalid_grant"): Outcome {
+  return { error: new OAuthError(code, message) };
 }
 
 function unwrap(outcome: Outcome): TokenSet {
@@ -107,14 +107,19 @@ function unwrap(outcome: Outcome): TokenSet {
   return outcome.ok;
 }
 
-/** Stores a single-use authorization code (60 s) and returns it in plaintext. */
+/**
+ * Stores a single-use authorization code (60 s) and returns it in plaintext. The code is bound to the
+ * current `sessionVersion` and admin password: if either changes before the exchange, the exchange fails.
+ */
 export async function issueCode(input: {
   clientId: string;
   clientName: string;
   redirectUri: string;
   codeChallenge: string;
+  resource?: string | null;
 }): Promise<string> {
   const code = randomToken(32);
+  const cur = await current();
   await prisma.oAuthCode.create({
     data: {
       codeHash: sha256Hex(code),
@@ -122,6 +127,9 @@ export async function issueCode(input: {
       clientName: input.clientName,
       redirectUri: input.redirectUri,
       codeChallenge: input.codeChallenge,
+      resource: input.resource ?? null,
+      sessionVersion: cur.sessionVersion,
+      passwordMac: cur.passwordMac,
       expiresAt: new Date(Date.now() + CODE_TTL_S * 1000),
     },
   });
@@ -134,6 +142,9 @@ interface CodeRow {
   clientName: string;
   redirectUri: string;
   codeChallenge: string;
+  resource: string | null;
+  sessionVersion: number;
+  passwordMac: string;
   expiresAt: Date;
   usedAt: Date | null;
   grantId: string | null;
@@ -141,7 +152,8 @@ interface CodeRow {
 
 /**
  * Exchanges an authorization code for a token pair, creating the grant. A code is consumed by its first
- * presentation, valid or not; presenting it again revokes the grant it created.
+ * presentation, valid or not; presenting it again revokes the grant it created. The grant inherits the
+ * `sessionVersion` and password MAC stamped on the code at consent time, which must still be current.
  */
 export async function exchangeCode(input: {
   code: string;
@@ -149,12 +161,15 @@ export async function exchangeCode(input: {
   redirectUri: string;
   codeVerifier: string;
   ip: string | null;
+  /** RFC 8707 resource sent to the token endpoint; must equal the one of the authorization request. */
+  resource?: string | null;
 }): Promise<TokenSet> {
   const hash = sha256Hex(input.code);
   const cur = await current();
   const outcome = await prisma.$transaction(async (tx): Promise<Outcome> => {
     const rows = await tx.$queryRaw<CodeRow[]>`
-      SELECT id, clientId, clientName, redirectUri, codeChallenge, expiresAt, usedAt, grantId
+      SELECT id, clientId, clientName, redirectUri, codeChallenge, resource, sessionVersion, passwordMac,
+             expiresAt, usedAt, grantId
       FROM oauth_codes WHERE codeHash = ${hash} FOR UPDATE`;
     const code = rows[0];
     const now = new Date();
@@ -169,13 +184,19 @@ export async function exchangeCode(input: {
     if (code.clientId !== input.clientId) return fail("Authorization code issued to another client");
     if (code.redirectUri !== input.redirectUri) return fail("redirect_uri does not match the authorization request");
     if (!verifyS256(input.codeVerifier, code.codeChallenge)) return fail("Invalid code_verifier");
+    if (!grantUsable({ ...code, revokedAt: null }, now, cur)) {
+      return fail("The authorization is no longer valid: sign in and authorize again");
+    }
+    if (code.resource && input.resource && code.resource !== input.resource) {
+      return fail("resource does not match the authorization request", "invalid_target");
+    }
 
     const grant = await tx.oAuthGrant.create({
       data: {
         clientId: code.clientId,
         clientName: code.clientName,
-        sessionVersion: cur.sessionVersion,
-        passwordMac: cur.passwordMac,
+        sessionVersion: Number(code.sessionVersion),
+        passwordMac: code.passwordMac,
         lastUsedAt: now,
         lastIp: input.ip,
         expiresAt: grantExpiry(now),
@@ -283,10 +304,22 @@ export async function listGrants(): Promise<GrantSummary[]> {
     }));
 }
 
+/** Revokes a grant, and burns the pending (unused) codes of the same client so no new grant follows. */
 export async function revokeGrant(id: string): Promise<void> {
-  await prisma.oAuthGrant.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date() } });
+  const now = new Date();
+  const grant = await prisma.oAuthGrant.findUnique({ where: { id }, select: { clientId: true } });
+  if (!grant) return;
+  await prisma.$transaction([
+    prisma.oAuthGrant.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: now } }),
+    prisma.oAuthCode.updateMany({ where: { clientId: grant.clientId, usedAt: null }, data: { usedAt: now } }),
+  ]);
 }
 
+/** Revokes every grant and burns every pending code. */
 export async function revokeAllGrants(): Promise<void> {
-  await prisma.oAuthGrant.updateMany({ where: { revokedAt: null }, data: { revokedAt: new Date() } });
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.oAuthGrant.updateMany({ where: { revokedAt: null }, data: { revokedAt: now } }),
+    prisma.oAuthCode.updateMany({ where: { usedAt: null }, data: { usedAt: now } }),
+  ]);
 }
