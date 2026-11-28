@@ -118,7 +118,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
 
       <section className="section">
         <SectionHead title="Connected apps" done={grants.length > 0}>
-          Apps authorized to use this server, such as Claude Code. Revoking one signs it out at once.
+          Apps authorized to use this server, such as Claude Code. Revoking one signs it out at once. Changing any second factor above also disconnects every connected app.
         </SectionHead>
         <div className="section-body">
           {grants.length === 0 ? (

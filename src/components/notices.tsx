@@ -1,3 +1,4 @@
+import { ERROR_NOTICES } from "@/lib/notice-text";
 import { Alert, Check, Info } from "./icons";
 
 const NOTICES: Record<string, string> = {
@@ -30,17 +31,7 @@ const NOTICES: Record<string, string> = {
   retry_failed: "The retry reached Fatture in Cloud, which returned an error: see the invoice row.",
 };
 
-const ERRORS: Record<string, string> = {
-  invalid_oauth_state: "The authorization link expired or is invalid. Start the connection again.",
-  unknown_project: "Unknown project.",
-  oauth_unknown_account: "That Fatture in Cloud account no longer exists here. Connect it again as a new account.",
-  oauth_different_user:
-    "You authorized a different Fatture in Cloud user from the one of this account. Reconnect with the same user, or connect the other user as a new account.",
-  account_in_use: "This account still has companies used by projects or Apple accounts, or with invoices. Move them to another company first.",
-  company_in_use: "This company is still used by projects or Apple accounts, or has invoices. Move them to another company first.",
-  oauth_callback_failed: "Could not complete the Fatture in Cloud authorization. Check the server logs.",
-  unknown_company: "Pick one of the listed companies.",
-};
+const ERRORS = ERROR_NOTICES;
 
 export function Notice({
   tone = "info",

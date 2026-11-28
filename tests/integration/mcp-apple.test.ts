@@ -127,6 +127,17 @@ describe.skipIf(!hasTestDb)("MCP tools: Apple and security (integration)", () =>
     expect(await prisma.appleAccount.count()).toBe(0);
   });
 
+  it("returns an Apple check failure as a readable tool error", async () => {
+    const acc = await account({ nextPeriod: "2026-01" });
+    const c = await connect();
+    const check = await call(c, "check_apple_account", { appleAccountId: acc.id });
+    expect(check.isError).toBe(true);
+    expect(check.content[0].text).toBe("The private key is not a valid .p8 file");
+    const discover = await call(c, "discover_apple_products", { appleAccountId: acc.id });
+    expect(discover.isError).toBe(true);
+    expect(discover.content[0].text).toBe("The private key is not a valid .p8 file");
+  });
+
   it("rejects an invoice with an unknown group key", async () => {
     const acc = await account();
     const rep = await prisma.appStoreReport.create({ data: { accountId: acc.id, period: "2026-11", periodStart: new Date("2026-10-01"), periodEnd: new Date("2026-10-31"), lines: [], estimatedCents: 0 } });

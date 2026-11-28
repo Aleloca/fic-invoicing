@@ -18,6 +18,8 @@ export interface FicMockOptions {
   user?: { id: number; name: string; email: string };
   /** Companies the user can access (GET /user/companies). */
   companies?: Array<{ id: number; name: string }>;
+  /** Make the companies endpoint fail with this HTTP status. */
+  failCompaniesWith?: number;
   /** App Store Connect FINANCIAL reports (TSV) by fiscal period; other periods return 404. */
   appleReports?: Record<string, string>;
   /** Apps of the Apple account (GET /v1/apps). */
@@ -156,6 +158,7 @@ export function installFicMock(options: FicMockOptions = {}) {
       return json(200, { data: options.user ?? { id: 77, name: "Mario Rossi", email: "mario@example.com" } });
     }
     if (method === "GET" && url.pathname === "/user/companies") {
+      if (options.failCompaniesWith) return json(options.failCompaniesWith, { error: { message: "Service unavailable" } });
       return json(200, { data: { companies: options.companies ?? [{ id: 4242, name: "ACME srl" }] } });
     }
 

@@ -271,7 +271,7 @@ Each instance exposes an MCP server at `/api/mcp`. The plugin in this repository
 /plugin install fic-invoicing@fic-invoicing
 ```
 
-Claude Code asks for the base URL of your instance (for example `https://invoices.example.com`).
+Claude Code asks for the base URL of your instance (for example `https://invoices.example.com`). It must be exactly the instance's `PUBLIC_BASE_URL`: same scheme and host, no trailing slash.
 
 **Sign-in.** On the first tool call Claude Code opens the browser on your instance. You sign in with the admin password and a second factor (passkey or authenticator code), then approve the connection. Two-factor sign-in must be turned on (see [Admin sign-in](#admin-sign-in)): without it the connection is refused.
 
@@ -288,7 +288,7 @@ Going live is a separate tool that always asks for confirmation, as do other des
 
 **Panel only.** Second-factor settings (passkeys, authenticator app, recovery codes) cannot be changed through MCP.
 
-**Revocation.** Open the Security page and use *Connected apps* to revoke a connection. Changing `ADMIN_PASSWORD` or `SESSION_SECRET` revokes every connection.
+**Revocation.** Open the Security page and use *Connected apps* to revoke a connection. Changing `ADMIN_PASSWORD` or `SESSION_SECRET` revokes every connection. So does changing any second factor (adding or removing a passkey, turning the authenticator app on or off, and so on): every connected app is disconnected.
 
 **Reverse proxy.** The sign-in uses `/.well-known/*` and `/oauth/*` next to `/api/mcp`. If you put the app behind a reverse proxy, all of these paths must reach the app.
 

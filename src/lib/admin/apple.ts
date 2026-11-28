@@ -11,6 +11,7 @@ import { toInvoiceDto, type InvoiceDto } from "../invoices/serialize";
 import { APPLE_ACCOUNT_INCLUDE, issueAppStoreInvoice } from "../invoices/service";
 import { prisma } from "../prisma";
 import { eiPaymentMethod, optionalId, optionalText, parseOrThrow } from "./schemas";
+import { wrapUpstream } from "./upstream";
 
 export interface AppleAccountSummary {
   id: string;
@@ -290,12 +291,12 @@ export async function getAppleAccountDetail(id: string): Promise<AppleAccountDet
 /** Checks Apple for new reports; the periods found. */
 export async function checkAppleAccount(id: string): Promise<{ found: string[] }> {
   await requireAccount(id);
-  return { found: (await checkAccount(id)).found };
+  return { found: (await wrapUpstream(() => checkAccount(id))).found };
 }
 
 export async function discoverAppleProducts(id: string): Promise<void> {
   await requireAccount(id);
-  await loadAppsAndProducts(id);
+  await wrapUpstream(() => loadAppsAndProducts(id));
 }
 
 const assignSchema = z

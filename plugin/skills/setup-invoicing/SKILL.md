@@ -20,7 +20,7 @@ Rules that hold for the whole setup:
 Call `get_overview`. It also returns the server version.
 
 - If the sign-in is refused because two-factor sign-in is off, tell the user to turn it on in the panel (Security page) and try again.
-- Version skew: if a tool this skill names is missing, the instance is older than the plugin. Say which tool is missing, say the instance must be updated to version 0.1.0 (the version of this plugin) or later, and stop that step.
+- Version skew: if a tool this skill names is missing, the instance is older than the plugin. Say which tool is missing, say the instance must be updated to the same version as this plugin (see plugin.json), and stop that step.
 
 ## 2. Read the repository
 
@@ -38,7 +38,7 @@ Call `create_project`. The API key in its result is shown once.
 
 ## 4. Company
 
-Call `list_fic_accounts` and `list_fic_companies`.
+Call `list_fic_accounts`, then `list_fic_companies` for each connected account.
 
 - If companies exist, ask which one this project invoices from, then `select_project_company`.
 - Otherwise call `start_fic_connection` (pass the project id so the user returns to it). Tell the user to open the link in a browser where they are signed in to the panel, authorize Fatture in Cloud, and say when they are done. Wait for them, then `select_project_company`.

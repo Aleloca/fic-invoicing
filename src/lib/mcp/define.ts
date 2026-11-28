@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 import { ApiError } from "../errors";
+import { noticeText } from "../notice-text";
 
 /**
  * - `read`: no side effects (`readOnlyHint`).
@@ -59,8 +60,14 @@ export async function runTool(tool: ToolDef, args: Record<string, unknown>): Pro
     const structured = isPlainObject(result) ? result : { result: result ?? null };
     return { content: [{ type: "text", text: JSON.stringify(result ?? null, null, 2) }], structuredContent: structured };
   } catch (error) {
-    if (error instanceof ApiError) return errorResult(error.message);
-    console.error(`[fic-invoicing] MCP tool ${tool.name} failed:`, error instanceof Error ? `${error.name}: ${error.message}` : "unknown error");
+    if (error instanceof ApiError) return errorResult(noticeText(error.message));
+    // Never log the message: Prisma errors can include query arguments (customer data).
+    const code = (error as { code?: unknown } | null)?.code;
+    console.error(
+      `[fic-invoicing] MCP tool ${tool.name} failed:`,
+      error instanceof Error ? error.name : "unknown error",
+      typeof code === "string" || typeof code === "number" ? `code ${code}` : "",
+    );
     return errorResult("Internal error");
   }
 }

@@ -3,6 +3,7 @@ import { buildAuthorizeUrl, listUserCompanies } from "../fic/client";
 import { getFicAccess } from "../fic/tokens";
 import { createOAuthState } from "../oauth-state";
 import { prisma } from "../prisma";
+import { wrapUpstream } from "./upstream";
 
 export interface FicAccountSummary {
   id: string;
@@ -37,7 +38,7 @@ export async function listAvailableCompanies(
 ): Promise<{ ficCompanyId: number; name: string; companyId: string | null }[]> {
   const token = await getFicAccess(accountId);
   const [available, known] = await Promise.all([
-    listUserCompanies(token),
+    wrapUpstream(() => listUserCompanies(token)),
     prisma.company.findMany({ where: { accountId }, select: { id: true, ficCompanyId: true } }),
   ]);
   return available.map((c) => ({

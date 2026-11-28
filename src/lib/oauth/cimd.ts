@@ -128,6 +128,12 @@ export function isPrivateAddress(ip: string): boolean {
   const firstFiveZero = g.slice(0, 5).every((x) => x === 0);
   // IPv4-mapped ::ffff:a.b.c.d: judged as the IPv4 address it reaches.
   if (firstFiveZero && g[5] === 0xffff) return isPrivateIPv4([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff]);
+  const embedded = (hi: number, lo: number) => [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff];
+  // IPv4-compatible ::/96 (also covers :: and ::1) and NAT64 64:ff9b::/96: judged as the embedded IPv4.
+  if (firstFiveZero && g[5] === 0) return isPrivateIPv4(embedded(g[6], g[7]));
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return isPrivateIPv4(embedded(g[6], g[7]));
+  // 6to4 2002::/16: the IPv4 address is in bits 16-48.
+  if (g[0] === 0x2002) return isPrivateIPv4(embedded(g[1], g[2]));
   if (g.every((x) => x === 0)) return true; // ::
   if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true; // ::1
   if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local

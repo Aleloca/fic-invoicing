@@ -21,7 +21,7 @@ export const tools: ToolDef[] = [
     description:
       "Changes only the settings passed; the others stay as they are. Fiscal settings (regime, VAT types, stamp duty, " +
       "statements, payment methods) must be chosen by the user: use get_fic_options to show the real options and ask. " +
-      "Ids are fiscal-ID numbers from get_fic_options.",
+      "Ids are fiscal-ID numbers from get_fic_options. Unknown fields are ignored.",
     input: { companyId, ...companySettingsSchema.partial().shape },
     kind: "write",
     run: ({ companyId, ...settings }) => updateCompany(companyId, settings),

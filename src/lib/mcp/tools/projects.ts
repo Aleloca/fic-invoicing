@@ -56,7 +56,8 @@ export const tools: ToolDef[] = [
     description:
       "Changes the name, active flag, setting overrides or statements per customer category of a project. " +
       "Only the given keys change; an override set to null inherits the company value. " +
-      "Dry run is not changed here: use set_project_dry_run or set_project_live.",
+      "Dry run is not changed here: use set_project_dry_run or set_project_live. " +
+      "Unknown fields are ignored; use set_project_live / set_project_dry_run to change dry run.",
     input: { projectId, ...projectUpdateSchema.shape },
     kind: "write",
     run: ({ projectId, ...update }) => updateProject(projectId, update),

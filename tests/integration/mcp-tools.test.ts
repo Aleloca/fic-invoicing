@@ -1,8 +1,9 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { verifyOAuthState } from "@/lib/oauth-state";
 import { prisma } from "@/lib/prisma";
 import { createAccount, createProject, hasTestDb, resetDb } from "../helpers/db";
+import { installFicMock } from "../helpers/fic-mock";
 import { mcpClient, mintAccessToken } from "../helpers/mcp";
 
 type ToolResult = { isError?: boolean; content: { type: string; text: string }[]; structuredContent?: Record<string, unknown> };
@@ -48,6 +49,31 @@ describe.skipIf(!hasTestDb)("MCP tools: Fatture in Cloud, companies, invoices (i
       } as Parameters<typeof prisma.invoice.create>[0]["data"],
     });
   }
+
+  it("returns a Fatture in Cloud failure on list_fic_companies as a readable tool error", async () => {
+    installFicMock({ failCompaniesWith: 503 });
+    try {
+      const account = await createAccount();
+      const c = await connect();
+      const res = await call(c, "list_fic_companies", { accountId: account.id });
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).not.toBe("Internal error");
+      expect(res.content[0].text.length).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("returns readable text for notice-code service errors", async () => {
+    const { project } = await createProject();
+    const c = await connect();
+    const unknown = await call(c, "select_project_company", { projectId: project.id, companyId: "missing" });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toBe("Pick one of the listed companies.");
+    const start = await call(c, "start_fic_connection", { accountId: "missing" });
+    expect(start.isError).toBe(true);
+    expect(start.content[0].text).toContain("no longer exists here");
+  });
 
   it("lists every tool with the annotations of its kind", async () => {
     const c = await connect();

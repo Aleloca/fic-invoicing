@@ -17,6 +17,7 @@ import {
 } from "../projects/config";
 import { slugify } from "../slug";
 import { parseOrThrow, projectUpdateSchema, statementsToDb, type ProjectUpdate } from "./schemas";
+import { wrapUpstream } from "./upstream";
 
 export interface ProjectSummary {
   id: string;
@@ -169,7 +170,7 @@ export async function selectProjectCompany(
     companyId = ref.companyId;
   } else {
     const token = await getFicAccess(ref.accountId);
-    const ficCompany = (await listUserCompanies(token)).find((c) => c.id === ref.ficCompanyId);
+    const ficCompany = (await wrapUpstream(() => listUserCompanies(token))).find((c) => c.id === ref.ficCompanyId);
     if (!ficCompany) throw new ApiError(404, "not_found", "unknown_company");
     companyId = (await ensureCompany(ref.accountId, ficCompany)).id;
   }
