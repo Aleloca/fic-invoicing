@@ -7,7 +7,7 @@ import { ArrowLeft } from "@/components/icons";
 import { InvoiceActions, invoiceNotice } from "@/components/invoice-actions";
 import { InvoiceTable, toInvoiceRow } from "@/components/invoice-table";
 import { Notices } from "@/components/notices";
-import { listInvoices, PAGE_SIZE } from "@/lib/admin/invoices";
+import { listInvoices, MAX_PAGE, PAGE_SIZE } from "@/lib/admin/invoices";
 import { prisma } from "@/lib/prisma";
 
 export const metadata: Metadata = { title: "Invoices" };
@@ -27,7 +27,7 @@ export default async function InvoicesPage({
   if (!project) notFound();
 
   const status = STATUSES.find((s) => s === query.status);
-  const page = Math.max(1, Number.parseInt(query.page ?? "1", 10) || 1);
+  const page = Math.min(MAX_PAGE, Math.max(1, Number.parseInt(query.page ?? "1", 10) || 1));
   const { invoices, counts, total } = await listInvoices({ projectId: project.id, status, page });
   const all = STATUSES.filter((s) => s !== "DELETED").reduce((sum, s) => sum + counts[s], 0);
   const { notice, error } = invoiceNotice(query.notice);

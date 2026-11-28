@@ -418,10 +418,13 @@ function euroCents(raw: string): number | null {
 /** Issues the invoice to Apple for a report: one `amount_<group key>` field per group of the report. */
 export async function issueAppleInvoiceAction(accountId: string, reportId: string, formData: FormData): Promise<void> {
   await requireAdmin();
-  // An amount that is not a number is passed as 0: the service refuses it, naming the group.
   const amounts: Record<string, number> = {};
   for (const [name, value] of formData.entries()) {
-    if (name.startsWith("amount_")) amounts[name.slice(7)] = euroCents(String(value)) ?? 0;
+    if (!name.startsWith("amount_")) continue;
+    const cents = euroCents(String(value));
+    // An empty or malformed amount is a form problem: the service only knows cents.
+    if (cents === null) appleBack(accountId, "error", "Type every amount in euro, for example 1,18.");
+    amounts[name.slice(7)] = cents;
   }
   let notice = "apple_issued";
   try {

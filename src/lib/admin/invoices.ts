@@ -3,7 +3,7 @@ import { randomToken } from "../crypto";
 import { ApiError } from "../errors";
 import type { CustomerCategory } from "../fiscal/types";
 import { createInvoiceSchema } from "../invoices/schema";
-import { toInvoiceDto, type InvoiceDto } from "../invoices/serialize";
+import { INVOICE_DTO_SELECT, toInvoiceDto, type InvoiceDto } from "../invoices/serialize";
 import {
   APPLE_ACCOUNT_INCLUDE,
   confirmNotInFic,
@@ -16,6 +16,7 @@ import {
 } from "../invoices/service";
 import { prisma } from "../prisma";
 import { PROJECT_INCLUDE } from "../projects/config";
+import { z } from "zod";
 import { parseOrThrow } from "./schemas";
 
 export const PAGE_SIZE = 50;
@@ -69,9 +70,25 @@ function nextDay(day: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-export async function listInvoices(filter: InvoiceFilter): Promise<InvoiceList> {
-  const { projectId, appleAccountId, status, from, to } = filter;
-  const page = Math.max(1, Math.trunc(filter.page ?? 1) || 1);
+export const MAX_PAGE = 10_000;
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD").refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), "Not a real date");
+
+/** Whether a value is a real YYYY-MM-DD day. */
+export const isDay = (value: string): boolean => day.safeParse(value).success;
+
+const filterSchema = z
+  .object({
+    projectId: z.string().optional(),
+    appleAccountId: z.string().optional(),
+    status: z.enum(STATUSES).optional(),
+    from: day.optional(),
+    to: day.optional(),
+    page: z.number().int("Must be a positive integer").min(1, "Must be a positive integer").max(MAX_PAGE, `At most ${MAX_PAGE}`).optional(),
+  })
+  .strict();
+
+export async function listInvoices(input: InvoiceFilter): Promise<InvoiceList> {
+  const { projectId, appleAccountId, status, from, to, page = 1 } = parseOrThrow(filterSchema, input);
   const scope: Prisma.InvoiceWhereInput = {
     ...(projectId ? { projectId } : {}),
     ...(appleAccountId ? { appleAccountId } : {}),
@@ -88,7 +105,11 @@ export async function listInvoices(filter: InvoiceFilter): Promise<InvoiceList> 
       orderBy: { createdAt: "desc" },
       take: PAGE_SIZE,
       skip: (page - 1) * PAGE_SIZE,
-      include: { project: { select: { id: true, name: true } }, appleAccount: { select: { id: true, label: true } } },
+      select: {
+        ...INVOICE_DTO_SELECT,
+        project: { select: { id: true, name: true } },
+        appleAccount: { select: { id: true, label: true } },
+      },
     }),
     prisma.invoice.count({ where }),
     prisma.invoice.groupBy({ by: ["status"], where: scope, _count: { _all: true } }),
@@ -170,6 +191,7 @@ export async function deleteInvoiceById(id: string, scope?: Owner): Promise<Invo
 
 export async function confirmNotInFicById(id: string, scope?: Owner): Promise<InvoiceDto> {
   const invoice = await loadInvoice(id, scope);
+  await ownerOf(invoice);
   return toInvoiceDto(
     await confirmNotInFic(invoice.projectId ? { projectId: invoice.projectId } : { appleAccountId: invoice.appleAccountId! }, id),
   );

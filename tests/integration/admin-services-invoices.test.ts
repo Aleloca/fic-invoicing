@@ -23,6 +23,13 @@ import { prisma } from "@/lib/prisma";
 import { createProject, hasTestDb, resetDb } from "../helpers/db";
 import { installFicMock } from "../helpers/fic-mock";
 
+const apple = vi.hoisted(() => ({ suggest: vi.fn() }));
+vi.mock("@/lib/appstore/check", async (original) => ({
+  ...(await original<typeof import("@/lib/appstore/check")>()),
+  suggestStartPeriod: apple.suggest,
+  discoverProducts: vi.fn(async () => 0),
+}));
+
 vi.mock("@/lib/admin-session", () => ({ isAdmin: async () => true, requireAdmin: async () => undefined }));
 
 async function rejection(promise: Promise<unknown>): Promise<ApiError> {
@@ -80,6 +87,8 @@ describe.skipIf(!hasTestDb)("admin services: invoices, Apple, overview (integrat
   beforeEach(async () => {
     await resetDb();
     installFicMock();
+    apple.suggest.mockReset();
+    apple.suggest.mockResolvedValue({ start: "2026-05" });
   });
   afterAll(async () => {
     await resetDb();
@@ -129,6 +138,13 @@ describe.skipIf(!hasTestDb)("admin services: invoices, Apple, overview (integrat
       const result = await listInvoices({ from: "2026-11-10", to: "2026-11-10" });
       expect(result.invoices.map((i) => i.id).sort()).toEqual([inside.id].sort());
       expect(result.invoices.map((i) => i.id)).not.toContain(before.id);
+    });
+
+    it("refuses bad filters with a 422 instead of failing", async () => {
+      for (const bad of [{ from: "2026-13-45" }, { to: "nope" }, { page: Infinity }, { page: 0 }, { page: 1.5 }, { page: 1e9 }, { status: "WRONG" as never }]) {
+        const error = await rejection(listInvoices(bad));
+        expect(error.status, JSON.stringify(bad)).toBe(422);
+      }
     });
 
     it("filters by project, and by Apple account", async () => {
@@ -222,6 +238,53 @@ describe.skipIf(!hasTestDb)("admin services: invoices, Apple, overview (integrat
       expect((await rejection(saveAppleAccount(null, { ...APPLE_INPUT, vendorNumber: "abc" }))).message).toMatch(/vendorNumber: digits only/);
     });
 
+    describe("saveAppleAccount", () => {
+      const KEY = "-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----";
+
+      it("creates in dry run by default, tests the key, and starts after the suggested period", async () => {
+        const created = await saveAppleAccount(null, { ...APPLE_INPUT, privateKey: KEY });
+        expect(created.dryRun).toBe(true);
+        expect(created.nextPeriod).toBe("2026-05");
+        expect(apple.suggest).toHaveBeenCalledTimes(1);
+        expect((await saveAppleAccount(null, { ...APPLE_INPUT, privateKey: KEY, dryRun: false })).dryRun).toBe(false);
+      });
+
+      it("starts at the chosen period instead of the suggested one", async () => {
+        const created = await saveAppleAccount(null, { ...APPLE_INPUT, privateKey: KEY, startPeriod: "2026-09" });
+        expect(created.nextPeriod).toBe("2026-09");
+      });
+
+      it("keeps dry run on update when omitted, even after it was turned off", async () => {
+        const created = await saveAppleAccount(null, { ...APPLE_INPUT, privateKey: KEY });
+        await setAppleAccountDryRun(created.id, false);
+        const updated = await saveAppleAccount(created.id, { ...APPLE_INPUT, label: "Renamed" });
+        expect(updated).toMatchObject({ label: "Renamed", dryRun: false });
+        expect((await saveAppleAccount(created.id, { ...APPLE_INPUT, dryRun: true })).dryRun).toBe(true);
+      });
+
+      it("tests Apple again only when the credentials change", async () => {
+        const created = await saveAppleAccount(null, { ...APPLE_INPUT, privateKey: KEY });
+        apple.suggest.mockClear();
+        const same = await saveAppleAccount(created.id, { ...APPLE_INPUT, label: "Renamed" });
+        expect(apple.suggest).not.toHaveBeenCalled();
+        expect(same.nextPeriod).toBe("2026-05");
+        await saveAppleAccount(created.id, { ...APPLE_INPUT, keyId: "OTHER" });
+        expect(apple.suggest).toHaveBeenCalledTimes(1);
+        await saveAppleAccount(created.id, { ...APPLE_INPUT, privateKey: KEY });
+        expect(apple.suggest).toHaveBeenCalledTimes(2);
+        // The existing period stays when only the credentials change.
+        expect((await listAppleAccounts())[0].nextPeriod).toBe("2026-05");
+      });
+
+      it("turns a refused key into a 422 and saves nothing", async () => {
+        apple.suggest.mockRejectedValue(new Error("Unauthorized"));
+        const error = await rejection(saveAppleAccount(null, { ...APPLE_INPUT, privateKey: KEY }));
+        expect(error.status).toBe(422);
+        expect(error.message).toBe("App Store Connect refused the key: Unauthorized");
+        expect(await prisma.appleAccount.count()).toBe(0);
+      });
+    });
+
     it("lists and details accounts, flips dry run, and reports upload links", async () => {
       const { project } = await createProject();
       const account = await appleAccount(project.companyId);
@@ -287,6 +350,7 @@ describe.skipIf(!hasTestDb)("admin services: invoices, Apple, overview (integrat
       ]);
       const missing = await rejection(issueAppleInvoice(account.id, report.id, { amounts: {}, date: "2026-11-10" }));
       expect(missing.status).toBe(422);
+      expect(missing.message).toMatch(/^amounts\.project:.*: must be a positive integer number of cents/);
       const badDate = await rejection(
         issueAppleInvoice(account.id, report.id, { amounts: { [`project:${project.id}`]: 100 }, date: "10/11/2026" }),
       );

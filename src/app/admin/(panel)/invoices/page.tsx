@@ -5,14 +5,13 @@ import { STATUS_INFO, StatusLegend } from "@/components/badges";
 import { InvoiceActions, invoiceNotice } from "@/components/invoice-actions";
 import { InvoiceTable, toInvoiceRow } from "@/components/invoice-table";
 import { Notices } from "@/components/notices";
-import { listInvoices, PAGE_SIZE } from "@/lib/admin/invoices";
+import { isDay, listInvoices, MAX_PAGE, PAGE_SIZE } from "@/lib/admin/invoices";
 import { euros } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 
 export const metadata: Metadata = { title: "Invoices" };
 
 const STATUSES: InvoiceStatus[] = ["ISSUED", "PENDING", "FAILED", "DELETED"];
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function romeToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(new Date());
@@ -51,9 +50,9 @@ export default async function AllInvoicesPage({
 
   const status = STATUSES.find((s) => s === query.status);
   const projectId = projects.find((t) => t.id === query.project)?.id;
-  const from = query.from && DAY.test(query.from) ? query.from : undefined;
-  const to = query.to && DAY.test(query.to) ? query.to : undefined;
-  const page = Math.max(1, Number.parseInt(query.page ?? "1", 10) || 1);
+  const from = query.from && isDay(query.from) ? query.from : undefined;
+  const to = query.to && isDay(query.to) ? query.to : undefined;
+  const page = Math.min(MAX_PAGE, Math.max(1, Number.parseInt(query.page ?? "1", 10) || 1));
 
   const { invoices, counts, live: issued, total } = await listInvoices({ projectId, status, from, to, page });
   const all = STATUSES.filter((s) => s !== "DELETED").reduce((sum, s) => sum + counts[s], 0);

@@ -386,7 +386,7 @@ export async function issueAppleInvoice(accountId: string, reportId: string, inp
   for (const group of groups.groups) {
     const amountCents = amounts[group.key];
     if (!Number.isInteger(amountCents) || !(amountCents > 0)) {
-      throw new ApiError(422, "validation_error", `Type the amount in euro for ${group.appName ?? group.projectName}, for example 1,18.`);
+      throw new ApiError(422, "validation_error", `amounts.${group.key}: must be a positive integer number of cents (${group.appName ?? group.projectName})`);
     }
     lines.push({
       projectId: group.projectId,

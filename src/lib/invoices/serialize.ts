@@ -22,7 +22,31 @@ export interface InvoiceDto {
   updatedAt: string;
 }
 
-export function toInvoiceDto(invoice: Invoice): InvoiceDto {
+/** The columns `toInvoiceDto` reads: lists select these instead of loading the request and response blobs. */
+export const INVOICE_DTO_SELECT = {
+  id: true,
+  idempotencyKey: true,
+  externalRef: true,
+  status: true,
+  customerCategory: true,
+  ficNumber: true,
+  ficDocumentId: true,
+  amountCents: true,
+  stampDutyCents: true,
+  dryRun: true,
+  errorMessage: true,
+  outcomeUnknown: true,
+  attempts: true,
+  sdiSentAt: true,
+  sdiError: true,
+  deletedAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+export type InvoiceDtoSource = Pick<Invoice, keyof typeof INVOICE_DTO_SELECT>;
+
+export function toInvoiceDto(invoice: InvoiceDtoSource): InvoiceDto {
   return {
     id: invoice.id,
     idempotencyKey: invoice.idempotencyKey,
