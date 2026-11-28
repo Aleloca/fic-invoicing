@@ -1,6 +1,7 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { POST } from "@/app/api/mcp/route";
+import { ALL_TOOLS } from "@/lib/mcp/server";
 import { prisma } from "@/lib/prisma";
 import { hasTestDb, resetDb } from "../helpers/db";
 import { mcpClient, mintAccessToken } from "../helpers/mcp";
@@ -75,20 +76,36 @@ describe.skipIf(!hasTestDb)("MCP endpoint (integration)", () => {
     const c = await connect();
     const { tools } = await c.listTools();
     const byName = new Map(tools.map((t) => [t.name, t]));
+    expect(tools).toHaveLength(ALL_TOOLS.length);
     expect([...byName.keys()].sort()).toEqual(
-      expect.arrayContaining([
+      [
+        "confirm_not_in_fic",
         "create_project",
+        "delete_invoice",
+        "disconnect_fic_account",
         "get_api_guide",
+        "get_company",
+        "get_fic_options",
+        "get_invoice",
         "get_overview",
         "get_project",
+        "list_fic_accounts",
+        "list_fic_companies",
+        "list_invoices",
         "list_projects",
+        "remove_company",
+        "remove_fic_account",
+        "rename_fic_account",
+        "retry_invoice",
         "rotate_api_key",
         "select_project_company",
         "set_project_dry_run",
         "set_project_live",
+        "start_fic_connection",
         "test_invoice",
+        "update_company",
         "update_project",
-      ].sort()),
+      ].sort(),
     );
     for (const name of ["set_project_live", "rotate_api_key"]) {
       expect(byName.get(name)!._meta?.["anthropic/requiresUserInteraction"]).toBe(true);

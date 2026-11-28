@@ -76,7 +76,7 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD").refine
 /** Whether a value is a real YYYY-MM-DD day. */
 export const isDay = (value: string): boolean => day.safeParse(value).success;
 
-const filterSchema = z
+export const invoiceFilterSchema = z
   .object({
     projectId: z.string().optional(),
     appleAccountId: z.string().optional(),
@@ -88,7 +88,7 @@ const filterSchema = z
   .strict();
 
 export async function listInvoices(input: InvoiceFilter): Promise<InvoiceList> {
-  const { projectId, appleAccountId, status, from, to, page = 1 } = parseOrThrow(filterSchema, input);
+  const { projectId, appleAccountId, status, from, to, page = 1 } = parseOrThrow(invoiceFilterSchema, input);
   const scope: Prisma.InvoiceWhereInput = {
     ...(projectId ? { projectId } : {}),
     ...(appleAccountId ? { appleAccountId } : {}),

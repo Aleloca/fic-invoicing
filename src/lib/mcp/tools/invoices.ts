@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { confirmNotInFicById, deleteInvoiceById, getInvoice, listInvoices, retryInvoiceById } from "../../admin/invoices";
+import { confirmNotInFicById, deleteInvoiceById, getInvoice, invoiceFilterSchema, listInvoices, retryInvoiceById } from "../../admin/invoices";
 import { defineTool, type ToolDef } from "../define";
 
 const invoiceId = z.string().min(1).describe("Invoice id (from list_invoices); project and Apple invoices alike");
@@ -11,14 +11,7 @@ export const tools: ToolDef[] = [
     description:
       "Invoices newest first, 50 per page, with per-status counts and live totals. Deleted ones show only with " +
       "status DELETED. Dates are YYYY-MM-DD in Europe/Rome time, inclusive.",
-    input: {
-      projectId: z.string().optional().describe("Only invoices of this project"),
-      appleAccountId: z.string().optional().describe("Only invoices of this Apple account"),
-      status: z.enum(["ISSUED", "PENDING", "FAILED", "DELETED"]).optional().describe("Only this status"),
-      from: z.string().optional().describe("First day, YYYY-MM-DD"),
-      to: z.string().optional().describe("Last day, YYYY-MM-DD"),
-      page: z.number().optional().describe("Page number, from 1"),
-    },
+    input: invoiceFilterSchema.shape,
     kind: "read",
     run: (filter) => listInvoices(filter),
   }),
