@@ -167,15 +167,17 @@ paths:
         "409":
           description: |
             `invoice_not_provisional`: already confirmed with another amount.
-            `invoice_locked`: the document was already sent to SDI or is locked in Fatture in Cloud.
-            `conflict`: not ISSUED, being confirmed by another request, the new amount changes the stamp duty,
-            or the document has more than one line or payment. Read the invoice again before deciding.
+            `invoice_locked`: the document was already sent to SDI or is locked in Fatture in Cloud (permanent).
+            `invoice_not_editable`: the change needs more than one line or payment, for example a stamp duty line
+            charged to the customer (permanent: an admin must correct it in Fatture in Cloud).
+            `conflict`: not ISSUED, or being confirmed by another request. Read the invoice again before deciding.
+            In INCLUDED or DISABLED stamp duty mode the declared stamp duty follows the new amount.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "502":
-          description: Fatture in Cloud refused or did not answer; the invoice stays provisional with its old amount. Retry later.
+          description: Fatture in Cloud refused or did not answer. The invoice stays provisional here; after a timeout Fatture in Cloud may already hold the new amount, and the next confirmation records it. Retry later.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -315,7 +317,8 @@ components:
             true when the amount is not final yet (for example a payment whose EUR amount the payment
             provider has not settled). The invoice is issued with its number, but it is never sent to SDI
             and its internal subject in Fatture in Cloud reads "PROVVISORIA · …" until it is confirmed with
-            `PATCH /api/v1/invoices/{id}`. Default false.
+            `PATCH /api/v1/invoices/{id}`. Default false. Refused with 422 when the invoice would have a
+            stamp duty line charged to the customer: a provisional invoice must have a single line.
 
     Invoice:
       type: object
@@ -383,6 +386,7 @@ components:
                 - conflict
                 - invoice_not_provisional
                 - invoice_locked
+                - invoice_not_editable
                 - tenant_not_configured
                 - fic_not_connected
                 - fic_reconnect_required

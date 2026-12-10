@@ -336,7 +336,7 @@ describe.skipIf(!hasTestDb)("public API (integration)", () => {
     it("provisional: created and marked PROVVISORIA in FIC, never sent to SDI even with sendToSdi", async () => {
       const fic = installFicMock();
       const { apiKey } = await createProject({ sendToSdi: true });
-      const res = await post(apiKey, body({ provisional: true }));
+      const res = await post(apiKey, body({ provisional: true, amountCents: 5000 }));
       expect(res.status).toBe(201);
       const json = await res.json();
       expect(json.provisional).toBe(true);
@@ -366,7 +366,7 @@ describe.skipIf(!hasTestDb)("public API (integration)", () => {
     it("unknown outcome on a provisional invoice: retry finds the PROVVISORIA document and keeps the flag", async () => {
       const fic = installFicMock({ createSavesThenFails: 504 });
       const { apiKey } = await createProject();
-      const res = await post(apiKey, body({ provisional: true }));
+      const res = await post(apiKey, body({ provisional: true, amountCents: 5000 }));
       expect(res.status).toBe(502);
       const failed = await res.json();
       fic.state.createSavesThenFails = 0;
@@ -501,12 +501,60 @@ describe.skipIf(!hasTestDb)("public API (integration)", () => {
       });
     });
 
-    it("stamp duty would change: 409 conflict, nothing sent to FIC", async () => {
-      const { fic, apiKey, created } = await provisional({}, 7000);
+    it("INCLUDED: a new amount over the stamp threshold is confirmed, the stamp declared and recorded", async () => {
+      const { fic, apiKey, created } = await provisional({}, 7740);
+      const res = await patch(apiKey, created.id, { amountCents: 7750, confirm: true });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ amountCents: 7750, stampDutyCents: 200, provisional: false });
+      expect((puts(fic)[0].body as { data: { stamp_duty: number } }).data.stamp_duty).toBe(2);
+    });
+
+    it("CHARGED_TO_CUSTOMER: provisional with a stamp line is refused at creation (422)", async () => {
+      installFicMock();
+      const { apiKey } = await createProject({ stampDutyMode: "CHARGED_TO_CUSTOMER" });
+      const res = await post(apiKey, body({ provisional: true, amountCents: 10000 }));
+      expect(res.status).toBe(422);
+      expect(await prisma.invoice.count()).toBe(0);
+    });
+
+    it("CHARGED_TO_CUSTOMER: a new amount that adds the stamp line is 409 invoice_not_editable, nothing sent", async () => {
+      const { fic, apiKey, created } = await provisional({ stampDutyMode: "CHARGED_TO_CUSTOMER" }, 7000);
       const res = await patch(apiKey, created.id, { amountCents: 8000, confirm: true });
       expect(res.status).toBe(409);
-      expect((await res.json()).error.code).toBe("conflict");
+      expect((await res.json()).error.code).toBe("invoice_not_editable");
       expect(puts(fic)).toHaveLength(0);
+    });
+
+    it("confirmed in FIC but not recorded, then sent to SDI: reconciled from FIC with 200", async () => {
+      const { fic, apiKey, created } = await provisional();
+      fic.setDocument(created.ficDocumentId, {
+        subject: `fic-invoicing:${created.id}`,
+        ei_status: "sent",
+        payments_list: [{ id: 900, amount: 99.9 }],
+      });
+      const other = await patch(apiKey, created.id, { amountCents: 9980, confirm: true });
+      expect((await other.json()).error.code).toBe("invoice_locked");
+      const res = await patch(apiKey, created.id, { amountCents: 9990, confirm: true });
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json).toMatchObject({ amountCents: 9990, provisional: false });
+      expect(json.sdi.sentAt).not.toBeNull();
+      expect(puts(fic)).toHaveLength(0);
+    });
+
+    it("ORDINARIO Italian customer: the PUT changes the gross price only", async () => {
+      const { fic, apiKey, created } = await provisional({ fiscalRegime: "ORDINARIO" }, 12200);
+      expect((await patch(apiKey, created.id, { amountCents: 12100, confirm: true })).status).toBe(200);
+      const item = (puts(fic)[0].body as PutBody).data.items_list[0];
+      expect(item.gross_price).toBe(121);
+      expect(item).not.toHaveProperty("net_price");
+    });
+
+    it("ORDINARIO Italian customer: gross pricing even when FIC omits use_gross_prices", async () => {
+      const { fic, apiKey, created } = await provisional({ fiscalRegime: "ORDINARIO" }, 12200);
+      fic.setDocument(created.ficDocumentId, { use_gross_prices: undefined });
+      expect((await patch(apiKey, created.id, { amountCents: 12100, confirm: true })).status).toBe(200);
+      expect((puts(fic)[0].body as PutBody).data.items_list[0]).not.toHaveProperty("net_price");
     });
 
     it("dry run: confirms in the database only", async () => {

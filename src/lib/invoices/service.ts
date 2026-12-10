@@ -228,6 +228,13 @@ export async function createInvoice(project: ProjectWithCompany, input: CreateIn
   const stored: StoredRequestPayload = { v: 1, customer: input.customer, date: input.paidAt ?? todayInItaly() };
   // Fail fast on configuration / input problems, before writing anything.
   const built = buildOrThrow(project, stored, input);
+  if (input.provisional === true && built.body.data.items_list.length > 1) {
+    throw new ApiError(
+      422,
+      "validation_error",
+      "A provisional invoice must have a single line: with stamp duty mode CHARGED_TO_CUSTOMER this amount adds a stamp duty line",
+    );
+  }
 
   let invoice: Invoice;
   try {
@@ -711,13 +718,15 @@ async function confirmProvisional(issuer: Issuer, id: string, amountCents?: numb
     }
     const target = amountCents ?? invoice.amountCents;
     const config = "projectId" in issuer.scope ? issuer.invoiceConfig : null;
-    if (!config) throw new ApiError(409, "conflict", "Only project invoices can be confirmed");
+    if (!config) throw new ApiError(409, "invoice_not_editable", "Only project invoices can be confirmed");
+    // The stamp duty is only declared (INCLUDED, DISABLED) and follows the amount; a stamp line
+    // charged to the customer would need a second line, which this change cannot add.
     const split = splitStampDuty(config.fiscalRegime, config.stampDutyMode, target);
-    if (split.stampDutyCents !== invoice.stampDutyCents || split.stampLineCents > 0) {
+    if (split.stampLineCents > 0) {
       throw new ApiError(
         409,
-        "conflict",
-        "The new amount changes the stamp duty: correct the invoice in Fatture in Cloud instead",
+        "invoice_not_editable",
+        "This amount adds a stamp duty line charged to the customer: correct the invoice in Fatture in Cloud, then delete or confirm it from the panel",
       );
     }
 
@@ -726,12 +735,29 @@ async function confirmProvisional(issuer: Issuer, id: string, amountCents?: numb
       data: { status: "PENDING", errorMessage: CONFIRMING },
     });
     if (claimed.count !== 1) continue; // changed meanwhile: look at it again
-    return confirmClaimed(issuer, invoice, target);
+    return confirmClaimed(issuer, invoice, {
+      target,
+      requested: amountCents,
+      stampDutyCents: split.stampDutyCents,
+      grossPricing: config.fiscalRegime === "ORDINARIO" && (invoice.customerCategory === "IT_PRIVATE" || invoice.customerCategory === "IT_BUSINESS"),
+    });
   }
   throw new ApiError(409, "conflict", "This invoice is already being confirmed");
 }
 
-async function confirmClaimed(issuer: Issuer, invoice: Invoice, target: number): Promise<Invoice> {
+interface ConfirmChange {
+  /** Final amount, cents. */
+  target: number;
+  /** The amount the caller asked for, if any. */
+  requested: number | undefined;
+  /** Declared stamp duty for the final amount. */
+  stampDutyCents: number;
+  /** How the invoice was priced on creation: gross prices for ORDINARIO Italian customers. */
+  grossPricing: boolean;
+}
+
+async function confirmClaimed(issuer: Issuer, invoice: Invoice, change: ConfirmChange): Promise<Invoice> {
+  const { target, stampDutyCents } = change;
   const release = () =>
     prisma.invoice.update({ where: { id: invoice.id }, data: { status: "ISSUED", errorMessage: null } });
   let token: string | null = null;
@@ -741,20 +767,47 @@ async function confirmClaimed(issuer: Issuer, invoice: Invoice, target: number):
       company = await companyOfInvoiceFor(issuer, invoice);
       token = await getFicAccess(company.accountId);
       const doc = await getIssuedDocument(token, company.ficCompanyId, invoice.ficDocumentId);
-      if ((doc.eiStatus !== null && doc.eiStatus !== "not_sent") || doc.locked) {
+      const sent = doc.eiStatus !== null && doc.eiStatus !== "not_sent";
+      if (sent || doc.locked) {
+        // A confirmation that reached FIC but was never recorded here (timeout, stop) leaves the plain
+        // subject: FIC holds the final amount, so record it instead of refusing for ever.
+        const ficCents = doc.payments.length === 1 ? Math.round(doc.payments[0].amount * 100) : null;
+        if (
+          doc.subject === invoiceMarker(invoice.id) &&
+          ficCents !== null &&
+          (change.requested === undefined || change.requested === ficCents)
+        ) {
+          return prisma.invoice.update({
+            where: { id: invoice.id },
+            data: {
+              status: "ISSUED",
+              errorMessage: null,
+              provisional: false,
+              amountCents: ficCents,
+              ...(sent ? { sdiSentAt: invoice.sdiSentAt ?? new Date(), sdiError: null } : {}),
+            },
+          });
+        }
         throw new ApiError(409, "invoice_locked", "The document was already sent to SDI or is locked in Fatture in Cloud");
       }
       if (doc.items.length !== 1 || doc.payments.length !== 1) {
-        throw new ApiError(409, "conflict", "Only documents with one line and one payment can be confirmed with a new amount");
+        throw new ApiError(
+          409,
+          "invoice_not_editable",
+          "Only documents with one line and one payment can be confirmed: correct it in Fatture in Cloud",
+        );
       }
       const price = toEuros(target);
-      // Same pricing as on creation: gross only when the document uses gross prices.
+      // Same pricing as on creation: gross only for gross-priced documents. The FIC flag wins; the
+      // creation rule covers a document whose detail does not say.
+      const gross = typeof doc.raw.use_gross_prices === "boolean" ? doc.raw.use_gross_prices : change.grossPricing;
       const { net_price: _net, ...item } = doc.items[0];
       void _net;
-      const line = doc.raw.use_gross_prices === true ? { ...item, gross_price: price } : { ...item, net_price: price, gross_price: price };
+      const line = gross ? { ...item, gross_price: price } : { ...item, net_price: price, gross_price: price };
       await modifyIssuedDocument(token, company.ficCompanyId, invoice.ficDocumentId, {
         items_list: [line],
         payments_list: [{ ...doc.payments[0], amount: price }],
+        stamp_duty: toEuros(stampDutyCents),
         subject: invoiceMarker(invoice.id),
       });
     }
@@ -778,7 +831,7 @@ async function confirmClaimed(issuer: Issuer, invoice: Invoice, target: number):
   }
   return prisma.invoice.update({
     where: { id: invoice.id },
-    data: { status: "ISSUED", errorMessage: null, provisional: false, amountCents: target, ...sdi },
+    data: { status: "ISSUED", errorMessage: null, provisional: false, amountCents: target, stampDutyCents, ...sdi },
   });
 }
 

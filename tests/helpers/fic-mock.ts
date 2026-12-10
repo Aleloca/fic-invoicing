@@ -51,6 +51,8 @@ interface SavedDocument {
   payments_list: Array<Record<string, unknown>>;
   ei_status: string | null;
   locked: boolean;
+  use_gross_prices?: boolean;
+  stamp_duty?: number;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -207,6 +209,8 @@ export function installFicMock(options: FicMockOptions = {}) {
         payments_list: (doc.data.payments_list ?? []).map((payment, i) => ({ id: 900 + i, ...payment })),
         ei_status: doc.data.e_invoice ? "not_sent" : null,
         locked: false,
+        use_gross_prices: doc.data.use_gross_prices,
+        stamp_duty: doc.data.stamp_duty,
       });
       if (state.createSavesThenFails === "network") throw new TypeError("fetch failed");
       if (state.createSavesThenFails) return json(state.createSavesThenFails, { error: { message: "Gateway timeout" } });

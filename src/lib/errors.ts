@@ -8,6 +8,7 @@ export type ErrorCode =
   | "conflict"
   | "invoice_not_provisional"
   | "invoice_locked"
+  | "invoice_not_editable"
   | "tenant_not_configured"
   | "fic_not_connected"
   | "fic_reconnect_required"

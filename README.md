@@ -261,8 +261,9 @@ curl -X PATCH -H "Authorization: Bearer $FICI_API_KEY" -H "Content-Type: applica
 - The line and the payment of the document change in Fatture in Cloud, the mark is removed, and the invoice goes to
   SDI when the project sends automatically. Confirming again with the same amount returns `200`.
 - `409 invoice_locked` when the document was already sent to SDI or is locked; `409 invoice_not_provisional` when it
-  was confirmed with another amount; `409 conflict` when the new amount would change the stamp duty, or the document
-  has more than one line or payment.
+  was confirmed with another amount; `409 invoice_not_editable` when the change needs a second line or payment (a
+  stamp duty line charged to the customer). With stamp duty `INCLUDED` or `DISABLED` the declared stamp follows the
+  new amount. A provisional invoice must have a single line, so creating one that would get a stamp duty line is `422`.
 - Provisional invoices still waiting after 24 hours are flagged on the admin home and in `get_overview`; an admin can
   confirm them from the invoice list (*Confirm amount*).
 

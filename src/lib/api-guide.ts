@@ -176,7 +176,8 @@ Send \`provisional: true\` when you must invoice now but the final amount comes 
 - It is **never sent to SDI** until it is confirmed, even when the project sends automatically.
 - Confirm it with \`PATCH /api/v1/invoices/{id}\` and \`{ "amountCents": <final>, "confirm": true }\`. The line and the payment are changed in Fatture in Cloud, the mark is removed, and the invoice goes to SDI if the project sends automatically.
 - Confirming again with the same amount returns \`200\`: retries are safe.
-- \`409 invoice_locked\`: the document was already sent to SDI or locked: it can no longer change. Any other \`409\`: read the invoice again and decide from its state. \`502\`: nothing changed, retry later.
+- \`409 invoice_locked\` (already sent to SDI or locked) and \`409 invoice_not_editable\` (the change would need a second line, such as a stamp duty line charged to the customer) are permanent: stop and let an admin look. Any other \`409\`: read the invoice again and decide from its state. \`502\`: retry later.
+- A provisional invoice must have a single line: with stamp duty mode \`CHARGED_TO_CUSTOMER\`, creating one above €77.47 is refused with \`422\`.
 - Provisional invoices still waiting after 24 hours are flagged to the admin, who can confirm them from the panel.
 
 \`\`\`bash
@@ -192,7 +193,7 @@ Every error has the same shape:
 { "error": { "code": "validation_error", "message": "Invalid request body", "details": [{ "path": "customer.fiscalCode", "message": "Invalid fiscal code" }] } }
 \`\`\`
 
-Codes: \`unauthorized\`, \`forbidden\`, \`not_found\`, \`invalid_json\`, \`validation_error\`, \`conflict\`, \`invoice_not_provisional\`, \`invoice_locked\`, \`tenant_not_configured\`, \`fic_not_connected\`, \`fic_reconnect_required\`, \`fic_error\`, \`rate_limited\`, \`internal_error\`. \`tenant_not_configured\` keeps its historical name: projects used to be called tenants.
+Codes: \`unauthorized\`, \`forbidden\`, \`not_found\`, \`invalid_json\`, \`validation_error\`, \`conflict\`, \`invoice_not_provisional\`, \`invoice_locked\`, \`invoice_not_editable\`, \`tenant_not_configured\`, \`fic_not_connected\`, \`fic_reconnect_required\`, \`fic_error\`, \`rate_limited\`, \`internal_error\`. \`tenant_not_configured\` keeps its historical name: projects used to be called tenants.
 
 ## Statuses
 
