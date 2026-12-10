@@ -21,6 +21,9 @@ export const PARITY: Record<string, Parity> = {
   updateProjectAction: { tool: "update_project" },
   retryInvoiceAction: { tool: "retry_invoice" },
   confirmNotInFicAction: { tool: "confirm_not_in_fic" },
+  confirmProvisionalInvoiceAction: {
+    panelOnly: "changing an issued invoice's amount is a deliberate human check; apps confirm through PATCH /api/v1/invoices/{id}",
+  },
   deleteInvoiceAction: { tool: "delete_invoice" },
   retryAppleInvoiceAction: { tool: "retry_invoice" },
   deleteAppleInvoiceAction: { tool: "delete_invoice" },

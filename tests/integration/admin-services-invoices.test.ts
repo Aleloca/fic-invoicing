@@ -12,7 +12,14 @@ import {
   setAppleAccountDryRun,
   setAppleReportDismissed,
 } from "@/lib/admin/apple";
-import { deleteInvoiceById, getInvoice, listInvoices, retryInvoiceById, sendTestInvoice } from "@/lib/admin/invoices";
+import {
+  confirmProvisionalById,
+  deleteInvoiceById,
+  getInvoice,
+  listInvoices,
+  retryInvoiceById,
+  sendTestInvoice,
+} from "@/lib/admin/invoices";
 import { getOverview } from "@/lib/admin/overview";
 import { APPLE_DISTRIBUTION_INTERNATIONAL } from "@/lib/appstore/payload";
 import { encrypt } from "@/lib/crypto";
@@ -188,6 +195,15 @@ describe.skipIf(!hasTestDb)("admin services: invoices, Apple, overview (integrat
       expect((await rejection(deleteInvoiceById(row.id, { projectId: other.project.id }))).status).toBe(404);
       const deleted = await deleteInvoiceById(row.id);
       expect(deleted.status).toBe("DELETED");
+    });
+
+    it("confirmProvisionalById confirms with a new amount; a mismatching owner scope is a 404", async () => {
+      const { project } = await createProject({ dryRun: true });
+      const other = await createProject();
+      const row = await invoiceRow(project.id, { dryRun: true, provisional: true, amountCents: 1000 });
+      expect((await rejection(confirmProvisionalById(row.id, { projectId: other.project.id }, 990))).status).toBe(404);
+      const confirmed = await confirmProvisionalById(row.id, { projectId: project.id }, 990);
+      expect(confirmed).toMatchObject({ id: row.id, provisional: false, amountCents: 990 });
     });
 
     it("retryInvoiceById refuses an invoice that is not failed", async () => {
@@ -400,6 +416,16 @@ describe.skipIf(!hasTestDb)("admin services: invoices, Apple, overview (integrat
       expect(overview.failedInvoices).toBe(1);
       expect(overview.appleReportsReady).toBe(0);
       expect(overview.secondFactorEnabled).toBe(false);
+      expect(overview.staleProvisionalInvoices).toBe(0);
+    });
+
+    it("counts provisional invoices waiting for more than 24 hours", async () => {
+      const { project } = await createProject();
+      const hoursAgo = (h: number) => new Date(Date.now() - h * 3600 * 1000);
+      await invoiceRow(project.id, { provisional: true, createdAt: hoursAgo(25) });
+      await invoiceRow(project.id, { provisional: true, createdAt: hoursAgo(1) });
+      await invoiceRow(project.id, { provisional: false, createdAt: hoursAgo(30) });
+      expect((await getOverview()).staleProvisionalInvoices).toBe(1);
     });
   });
 });

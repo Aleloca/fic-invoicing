@@ -7,6 +7,7 @@ import { INVOICE_DTO_SELECT, toInvoiceDto, type InvoiceDto } from "../invoices/s
 import {
   APPLE_ACCOUNT_INCLUDE,
   confirmNotInFic,
+  confirmProvisionalInvoice,
   createInvoice,
   deleteAppleInvoice,
   deleteInvoice,
@@ -201,6 +202,13 @@ export async function confirmNotInFicById(id: string, scope?: Owner): Promise<In
   return toInvoiceDto(
     await confirmNotInFic(invoice.projectId ? { projectId: invoice.projectId } : { appleAccountId: invoice.appleAccountId! }, id),
   );
+}
+
+/** Confirms a provisional project invoice from the panel, optionally with a corrected amount. */
+export async function confirmProvisionalById(id: string, scope: { projectId: string }, amountCents?: number): Promise<InvoiceDto> {
+  const owner = await ownerOf(await loadInvoice(id, scope));
+  if (owner.kind !== "project") throw new ApiError(409, "conflict", "Only project invoices can be provisional");
+  return toInvoiceDto(await confirmProvisionalInvoice(owner.project, id, { amountCents }));
 }
 
 /** Realistic fake customers that pass the invoice validation, one per category. */

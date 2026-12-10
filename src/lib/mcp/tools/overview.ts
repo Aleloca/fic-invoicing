@@ -9,7 +9,8 @@ export const tools: ToolDef[] = [
     title: "Instance overview",
     description:
       "Status of the instance: projects with readiness (connection state, missing configuration, dry run or live), " +
-      "Fatture in Cloud accounts needing reconnection, failed invoices and Apple reports waiting. Call it first.",
+      "Fatture in Cloud accounts needing reconnection, failed invoices, provisional invoices waiting for their amount " +
+      "for more than 24 hours and Apple reports waiting. Call it first.",
     input: {},
     kind: "read",
     run: () => getOverview(),

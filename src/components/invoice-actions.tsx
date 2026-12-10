@@ -1,5 +1,6 @@
 import {
   confirmNotInFicAction,
+  confirmProvisionalInvoiceAction,
   deleteAppleInvoiceAction,
   deleteInvoiceAction,
   retryAppleInvoiceAction,
@@ -51,9 +52,37 @@ export function InvoiceActions({
   const canRetry = inv.status === "FAILED" || sdiRetry;
   const canDelete = isDeletable(inv) && !inv.outcomeUnknown;
   const confirmNotThere = confirmNotInFicAction.bind(null, owner, inv.id);
-  if (!canRetry && !canDelete) return null;
+  const canConfirm = inv.provisional && inv.status === "ISSUED" && "projectId" in owner;
+  const confirmAmount = "projectId" in owner ? confirmProvisionalInvoiceAction.bind(null, owner.projectId, inv.id) : null;
+  if (!canRetry && !canDelete && !canConfirm) return null;
   return (
     <div className="row-actions">
+      {canConfirm && confirmAmount && (
+        <details className="confirm">
+          <summary className="btn small">Confirm amount</summary>
+          <div className="confirm-box">
+            <p>
+              Provisional: the amount may still change. Confirm it as is, or correct it. Fatture in Cloud is updated
+              and the PROVVISORIA mark is removed.
+            </p>
+            <form action={confirmAmount}>
+              <input type="hidden" name="returnTo" value={returnTo} />
+              <label>
+                Amount (€)
+                <input
+                  type="number"
+                  name="amountEuros"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  defaultValue={(inv.amountCents / 100).toFixed(2)}
+                />
+              </label>
+              <SubmitButton className="btn small">Confirm</SubmitButton>
+            </form>
+          </div>
+        </details>
+      )}
       {canRetry && (
         <form action={retry}>
           <input type="hidden" name="returnTo" value={returnTo} />

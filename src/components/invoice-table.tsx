@@ -12,6 +12,8 @@ export interface InvoiceRow {
   customerCategory: CustomerCategory;
   amountCents: number;
   stampDutyCents: number;
+  /** The amount still waits for confirmation (PATCH or "Confirm amount"). */
+  provisional: boolean;
   ficNumber: string | null;
   ficDocumentId: number | null;
   dryRun: boolean;
@@ -33,6 +35,7 @@ export const INVOICE_ROW_SELECT = {
   customerCategory: true,
   amountCents: true,
   stampDutyCents: true,
+  provisional: true,
   ficNumber: true,
   ficDocumentId: true,
   dryRun: true,
@@ -54,6 +57,7 @@ export function toInvoiceRow(item: InvoiceListItem): InvoiceRow {
     customerCategory: item.customerCategory,
     amountCents: item.amountCents,
     stampDutyCents: item.stampDutyCents,
+    provisional: item.provisional,
     ficNumber: item.number,
     ficDocumentId: item.ficDocumentId,
     dryRun: item.dryRun,
@@ -139,6 +143,11 @@ export function InvoiceTable({
               <td data-col="status">
                 <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
                   <StatusMark status={inv.status} />
+                  {inv.provisional && inv.status === "ISSUED" && (
+                    <span className="tag" title="The amount may still change: not sent to SDI until it is confirmed">
+                      Provisional
+                    </span>
+                  )}
                   {inv.dryRun && <span className="tag dry">Dry run</span>}
                 </span>
               </td>

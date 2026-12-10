@@ -7,6 +7,7 @@ import { labelEn, periodFromCode } from "@/lib/appstore/calendar";
 import { productProject } from "@/lib/appstore/apps";
 import type { ReportLine } from "@/lib/appstore/report";
 import { factorState } from "@/lib/admin-security";
+import { staleProvisionalWhere } from "@/lib/admin/overview";
 import { prisma } from "@/lib/prisma";
 import { PROJECT_INCLUDE } from "@/lib/projects/config";
 
@@ -14,7 +15,7 @@ export const metadata: Metadata = { title: "Projects" };
 
 export default async function ProjectsPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
-  const [projects, failed, appStoreReady, appleProducts, security] = await Promise.all([
+  const [projects, failed, staleProvisional, appStoreReady, appleProducts, security] = await Promise.all([
     prisma.project.findMany({
       orderBy: { createdAt: "asc" },
       include: {
@@ -24,6 +25,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
       },
     }),
     prisma.invoice.groupBy({ by: ["projectId"], where: { status: "FAILED" }, _count: { _all: true } }),
+    prisma.invoice.groupBy({ by: ["projectId"], where: staleProvisionalWhere(), _count: { _all: true } }),
     prisma.appStoreReport.findMany({
       where: { status: "READY", invoiceId: null },
       orderBy: { period: "asc" },
@@ -53,6 +55,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
     }
   }
   const failedBy = new Map(failed.map((f) => [f.projectId, f._count._all]));
+  const staleBy = new Map(staleProvisional.map((f) => [f.projectId, f._count._all]));
 
   return (
     <>
@@ -99,6 +102,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
           {projects.map((t) => {
             const progress = setupProgress(t);
             const failedCount = failedBy.get(t.id) ?? 0;
+            const staleCount = staleBy.get(t.id) ?? 0;
             return (
               <li key={t.id} className="project-row">
                 <div>
@@ -121,6 +125,11 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                       className="mark failed project-failed"
                     >
                       {failedCount} failed {failedCount === 1 ? "invoice" : "invoices"}
+                    </Link>
+                  )}
+                  {staleCount > 0 && (
+                    <Link href={`/admin/projects/${t.id}/invoices`} className="mark failed project-failed">
+                      {staleCount} provisional {staleCount === 1 ? "invoice" : "invoices"} waiting over 24h
                     </Link>
                   )}
                   {readyBy.has(t.id) && (

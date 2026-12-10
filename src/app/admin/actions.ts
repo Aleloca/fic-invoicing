@@ -20,7 +20,7 @@ import {
 } from "@/lib/admin/apple";
 import { removeCompany, updateCompany } from "@/lib/admin/companies";
 import { disconnectFicAccount, ficConnectUrl, removeFicAccount, renameFicAccount } from "@/lib/admin/fic-accounts";
-import { confirmNotInFicById, deleteInvoiceById, retryInvoiceById } from "@/lib/admin/invoices";
+import { confirmNotInFicById, confirmProvisionalById, deleteInvoiceById, retryInvoiceById } from "@/lib/admin/invoices";
 import { createProject, rotateApiKey, selectProjectCompany, setProjectDryRun, updateProject } from "@/lib/admin/projects";
 import type { CompanySettings, ProjectUpdate } from "@/lib/admin/schemas";
 import { clientIp } from "@/lib/client-ip";
@@ -285,6 +285,20 @@ export async function confirmNotInFicAction(owner: InvoiceOwner, invoiceId: stri
   let notice = "outcome_cleared";
   try {
     await confirmNotInFicById(invoiceId, scope);
+  } catch (error) {
+    notice = error instanceof ApiError ? `retry_error:${error.code}:${error.message}` : "retry_error";
+  }
+  redirect(invoicesReturnPath(projectId, formData, notice));
+}
+
+/** Confirms a provisional invoice from the panel, with the amount in the form (euros). */
+export async function confirmProvisionalInvoiceAction(projectId: string, invoiceId: string, formData: FormData): Promise<void> {
+  await requireAdmin();
+  let notice = "amount_confirmed";
+  try {
+    const euros = Number(String(formData.get("amountEuros") ?? "").replace(",", "."));
+    if (!Number.isFinite(euros) || euros <= 0) throw new ApiError(422, "validation_error", "Enter an amount greater than zero");
+    await confirmProvisionalById(invoiceId, { projectId }, Math.round(euros * 100));
   } catch (error) {
     notice = error instanceof ApiError ? `retry_error:${error.code}:${error.message}` : "retry_error";
   }
