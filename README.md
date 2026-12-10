@@ -37,6 +37,7 @@ fiscal wording, country mapping, retries and idempotency each time. This service
 - Dry-run mode per project (default on): the invoice is validated with Fatture in Cloud's totals endpoint and nothing is created in Fatture in Cloud.
 - Every real invoice is pre-checked with the same totals endpoint, so a payment mismatch fails before a document number is used.
 - Optional automatic transmission to SDI after creation.
+- Provisional invoices: issued at once when the final amount is not known yet (for example a payment whose EUR amount is still being settled), marked PROVVISORIA in Fatture in Cloud, never sent to SDI, then confirmed with `PATCH /api/v1/invoices/{id}` or from the panel.
 - Courtesy PDF download streamed from Fatture in Cloud.
 - OAuth tokens encrypted at rest (AES-256-GCM); token refresh serialized per Fatture in Cloud account with a database row lock, because Fatture in Cloud rotates refresh tokens.
 - Admin panel: projects, Fatture in Cloud accounts and companies, company defaults and per-project overrides with dropdowns for VAT types, payment accounts and methods, invoice lists (per project and across projects) with retry and deletion of invoices not sent to SDI, and an API reference page that can be copied or downloaded as Markdown for coding agents.
@@ -245,6 +246,25 @@ curl https://invoices.example.com/api/v1/health
 - `pdf` returns `409` when the invoice is not ISSUED or is a dry run (nothing exists in Fatture in Cloud).
 - `retry` works on `FAILED` invoices (and on ISSUED invoices whose automatic SDI send failed). It uses the project's current company and settings. It returns `409` for other statuses (including `DELETED`) or when the payload was purged.
 - Projects only see their own invoices: another project's id returns `404`.
+
+### Provisional invoices
+
+Create with `"provisional": true` when the amount is not final yet. The invoice is issued with its number and date,
+its internal subject in Fatture in Cloud reads `PROVVISORIA · fic-invoicing:<id>`, and it is never sent to SDI.
+Confirm it when the amount is known:
+
+```bash
+curl -X PATCH -H "Authorization: Bearer $FICI_API_KEY" -H "Content-Type: application/json" \
+  -d '{"amountCents":1847,"confirm":true}' https://invoices.example.com/api/v1/invoices/$ID
+```
+
+- The line and the payment of the document change in Fatture in Cloud, the mark is removed, and the invoice goes to
+  SDI when the project sends automatically. Confirming again with the same amount returns `200`.
+- `409 invoice_locked` when the document was already sent to SDI or is locked; `409 invoice_not_provisional` when it
+  was confirmed with another amount; `409 conflict` when the new amount would change the stamp duty, or the document
+  has more than one line or payment.
+- Provisional invoices still waiting after 24 hours are flagged on the admin home and in `get_overview`; an admin can
+  confirm them from the invoice list (*Confirm amount*).
 
 ### Deleted invoices
 

@@ -136,6 +136,49 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+    patch:
+      summary: Confirm a provisional invoice
+      description: |
+        Confirms an invoice created with `provisional: true`. With `amountCents`, the line and the payment
+        of the Fatture in Cloud document are changed first. The "PROVVISORIA" mark is removed and, when the
+        project sends to SDI, the invoice is sent now.
+
+        Idempotent: confirming again with the same amount (or without one) returns the invoice with 200.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                amountCents: { type: integer, minimum: 1, description: Final EUR cents. Omit to confirm the current amount. }
+                confirm: { type: boolean, enum: [true] }
+            example: { amountCents: 1847, confirm: true }
+      responses:
+        "200":
+          description: The confirmed invoice (`provisional: false`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: |
+            `invoice_not_provisional`: already confirmed with another amount.
+            `invoice_locked`: the document was already sent to SDI or is locked in Fatture in Cloud.
+            `conflict`: not ISSUED, being confirmed by another request, the new amount changes the stamp duty,
+            or the document has more than one line or payment. Read the invoice again before deciding.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "502":
+          description: Fatture in Cloud refused or did not answer; the invoice stays provisional with its old amount. Retry later.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/invoices/{id}/pdf:
     parameters:
@@ -266,6 +309,13 @@ components:
           description: |
             true forces a dry run: the invoice is validated with Fatture in Cloud's totals endpoint and
             nothing is created in Fatture in Cloud. false cannot disable a project-level dry run.
+        provisional:
+          type: boolean
+          description: |
+            true when the amount is not final yet (for example a payment whose EUR amount the payment
+            provider has not settled). The invoice is issued with its number, but it is never sent to SDI
+            and its internal subject in Fatture in Cloud reads "PROVVISORIA · …" until it is confirmed with
+            `PATCH /api/v1/invoices/{id}`. Default false.
 
     Invoice:
       type: object
@@ -282,6 +332,9 @@ components:
         ficDocumentId: { type: [integer, "null"], description: "null for dry runs" }
         amountCents: { type: integer, description: The amount sent by the caller, unchanged in every stamp duty mode. }
         stampDutyCents: { type: integer, description: "Stamp duty declared on the invoice (0 or 200). Charged to the customer as an extra line or borne by the seller, depending on the project's mode." }
+        provisional:
+          type: boolean
+          description: The amount still waits for confirmation (PATCH). Never sent to SDI until then.
         dryRun: { type: boolean }
         errorMessage: { type: [string, "null"] }
         outcomeUnknown:
@@ -328,6 +381,8 @@ components:
                 - invalid_json
                 - validation_error
                 - conflict
+                - invoice_not_provisional
+                - invoice_locked
                 - tenant_not_configured
                 - fic_not_connected
                 - fic_reconnect_required

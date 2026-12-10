@@ -14,6 +14,8 @@ _Vuoto._
 
 ## Fatto
 
+- [x] 2026-12-10 Fatture provvisorie: `provisional` alla creazione, `PATCH /api/v1/invoices/{id}` per confermare, azione "Confirm amount" nel pannello, avviso in overview (design: `docs/superpowers/specs/2026-12-10-provisional-invoices-design.md`)
+
 Ticket chiusi su Stubwise (progetto `fattureincloud`), riportati per storico:
 
 - [x] #1 UI and UX redesign: Milano Moderna

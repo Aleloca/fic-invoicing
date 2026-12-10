@@ -31,6 +31,7 @@ New projects start in **dry run**. Invoices are validated against Fatture in Clo
 - [ ] On \`502\` the invoice exists with \`status: "FAILED"\`; show or log \`error.message\` and retry later with the retry endpoint.
 - [ ] Back off when you get \`429\` (read \`Retry-After\`).
 - [ ] Store \`id\`, \`number\` and \`status\` with your order.
+- [ ] If your amount is not final yet, create with \`provisional: true\` and confirm with \`PATCH /api/v1/invoices/{id}\` (see below).
 
 ## Create an invoice
 
@@ -157,6 +158,7 @@ Optional fields: \`firstName\` and \`lastName\` (max 100 characters), \`companyN
 | \`GET /api/v1/invoices/{id}\` | Returns the invoice. Another project's id returns \`404\`. |
 | \`GET /api/v1/invoices/{id}/pdf\` | Streams the courtesy PDF (\`application/pdf\`). \`409\` for dry runs, failed or deleted invoices. |
 | \`POST /api/v1/invoices/{id}/retry\` | Issues a \`FAILED\` invoice again with the project's current settings, or resends to SDI an issued invoice whose automatic send failed. \`409\` for other statuses, deleted invoices, or when the stored data was purged. \`502\` if it still fails. |
+| \`PATCH /api/v1/invoices/{id}\` | Confirms a provisional invoice, with \`{ "amountCents": 1847, "confirm": true }\` or just \`{ "confirm": true }\`. See "Provisional invoices". |
 | \`GET /api/v1/health\` | No auth. \`{"status":"ok","database":"ok"}\`, or \`503\` when the database is unreachable. |
 
 \`\`\`bash
@@ -164,6 +166,22 @@ curl -H "Authorization: Bearer $FICI_API_KEY" ${baseUrl}/api/v1/invoices/$ID
 curl -H "Authorization: Bearer $FICI_API_KEY" -o invoice.pdf ${baseUrl}/api/v1/invoices/$ID/pdf
 curl -X POST -H "Authorization: Bearer $FICI_API_KEY" ${baseUrl}/api/v1/invoices/$ID/retry
 curl ${baseUrl}/api/v1/health
+\`\`\`
+
+## Provisional invoices
+
+Send \`provisional: true\` when you must invoice now but the final amount comes later, for example a card payment whose EUR amount the payment provider has not settled yet.
+
+- The invoice is issued at once, with its number and date. Its internal subject in Fatture in Cloud reads "PROVVISORIA", so nobody sends it to SDI by hand.
+- It is **never sent to SDI** until it is confirmed, even when the project sends automatically.
+- Confirm it with \`PATCH /api/v1/invoices/{id}\` and \`{ "amountCents": <final>, "confirm": true }\`. The line and the payment are changed in Fatture in Cloud, the mark is removed, and the invoice goes to SDI if the project sends automatically.
+- Confirming again with the same amount returns \`200\`: retries are safe.
+- \`409 invoice_locked\`: the document was already sent to SDI or locked: it can no longer change. Any other \`409\`: read the invoice again and decide from its state. \`502\`: nothing changed, retry later.
+- Provisional invoices still waiting after 24 hours are flagged to the admin, who can confirm them from the panel.
+
+\`\`\`bash
+curl -X PATCH -H "Authorization: Bearer $FICI_API_KEY" -H "Content-Type: application/json" \\
+  -d '{"amountCents":1847,"confirm":true}' ${baseUrl}/api/v1/invoices/$ID
 \`\`\`
 
 ## Errors
@@ -174,7 +192,7 @@ Every error has the same shape:
 { "error": { "code": "validation_error", "message": "Invalid request body", "details": [{ "path": "customer.fiscalCode", "message": "Invalid fiscal code" }] } }
 \`\`\`
 
-Codes: \`unauthorized\`, \`forbidden\`, \`not_found\`, \`invalid_json\`, \`validation_error\`, \`conflict\`, \`tenant_not_configured\`, \`fic_not_connected\`, \`fic_reconnect_required\`, \`fic_error\`, \`rate_limited\`, \`internal_error\`. \`tenant_not_configured\` keeps its historical name: projects used to be called tenants.
+Codes: \`unauthorized\`, \`forbidden\`, \`not_found\`, \`invalid_json\`, \`validation_error\`, \`conflict\`, \`invoice_not_provisional\`, \`invoice_locked\`, \`tenant_not_configured\`, \`fic_not_connected\`, \`fic_reconnect_required\`, \`fic_error\`, \`rate_limited\`, \`internal_error\`. \`tenant_not_configured\` keeps its historical name: projects used to be called tenants.
 
 ## Statuses
 
