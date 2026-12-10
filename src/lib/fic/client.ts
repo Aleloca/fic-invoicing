@@ -298,6 +298,46 @@ export async function deleteIssuedDocument(token: string, companyId: number, doc
   }
 }
 
+/** An issued document as needed to change its amount. `raw` is the whole detailed document. */
+export interface FicDocumentForEdit {
+  id: number;
+  subject: string;
+  /** e-invoice status: "not_sent" (or null) means it can still be changed. */
+  eiStatus: string | null;
+  locked: boolean;
+  items: Array<Record<string, unknown> & { net_price: number; gross_price?: number }>;
+  payments: Array<Record<string, unknown> & { amount: number }>;
+  raw: Record<string, unknown>;
+}
+
+/** Reads an issued document with its lines and payments (`fieldset=detailed`). */
+export async function getIssuedDocument(token: string, companyId: number, documentId: number): Promise<FicDocumentForEdit> {
+  const result = await ficRequest<{ data?: Record<string, unknown> }>(
+    `/c/${companyId}/issued_documents/${documentId}?fieldset=detailed`,
+    { token },
+  );
+  const data = result.data ?? {};
+  return {
+    id: typeof data.id === "number" ? data.id : documentId,
+    subject: typeof data.subject === "string" ? data.subject : "",
+    eiStatus: typeof data.ei_status === "string" ? data.ei_status : null,
+    locked: data.locked === true,
+    items: Array.isArray(data.items_list) ? (data.items_list as FicDocumentForEdit["items"]) : [],
+    payments: Array.isArray(data.payments_list) ? (data.payments_list as FicDocumentForEdit["payments"]) : [],
+    raw: data,
+  };
+}
+
+/** Changes fields of an issued document (`PUT`, only the fields given). */
+export async function modifyIssuedDocument(
+  token: string,
+  companyId: number,
+  documentId: number,
+  data: Record<string, unknown>,
+): Promise<void> {
+  await ficRequest(`/c/${companyId}/issued_documents/${documentId}`, { method: "PUT", token, body: { data } });
+}
+
 /** Asks FIC to transmit an existing e-invoice to SDI. */
 export async function sendEInvoice(token: string, companyId: number, documentId: number): Promise<void> {
   await ficRequest(`/c/${companyId}/issued_documents/${documentId}/e_invoice/send`, {

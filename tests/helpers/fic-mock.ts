@@ -14,6 +14,8 @@ export interface FicMockOptions {
   createSavesThenFails?: number | "network";
   /** Make the totals endpoint fail with this HTTP status. */
   failTotalsWith?: number;
+  /** Make the document update (PUT) fail with this HTTP status. */
+  failModifyWith?: number;
   /** The FIC user behind every access token (GET /user/info). */
   user?: { id: number; name: string; email: string };
   /** Companies the user can access (GET /user/companies). */
@@ -38,6 +40,17 @@ interface MockDocumentData {
   stamp_duty?: number;
   items_list?: Array<{ net_price?: number; gross_price?: number; qty?: number }>;
   payments_list?: Array<{ amount: number }>;
+}
+
+/** A document the fake FIC holds, as the detailed GET returns it. */
+interface SavedDocument {
+  number: number;
+  numeration: string;
+  subject: string;
+  items_list: Array<Record<string, unknown>>;
+  payments_list: Array<Record<string, unknown>>;
+  ei_status: string | null;
+  locked: boolean;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -83,8 +96,9 @@ export function installFicMock(options: FicMockOptions = {}) {
     failCreateWith: options.failCreateWith ?? 0,
     createSavesThenFails: options.createSavesThenFails ?? (0 as number | "network"),
     /** Created documents, for the list endpoint. */
-    saved: new Map<number, { number: number; numeration: string; subject: string }>(),
+    saved: new Map<number, SavedDocument>(),
     failTotalsWith: options.failTotalsWith ?? 0,
+    failModifyWith: options.failModifyWith ?? 0,
     /** When set, the totals endpoint reports this amount due instead of the computed one. */
     amountDueOverride: null as number | null,
     /** Ids of documents created by the fake FIC and not deleted. */
@@ -185,7 +199,15 @@ export function installFicMock(options: FicMockOptions = {}) {
       }
       const number = state.nextNumber++;
       state.documents.add(5000 + number);
-      state.saved.set(5000 + number, { number, numeration: doc.data.numeration ?? "", subject: doc.data.subject ?? "" });
+      state.saved.set(5000 + number, {
+        number,
+        numeration: doc.data.numeration ?? "",
+        subject: doc.data.subject ?? "",
+        items_list: (doc.data.items_list ?? []).map((item) => ({ ...item })),
+        payments_list: (doc.data.payments_list ?? []).map((payment, i) => ({ id: 900 + i, ...payment })),
+        ei_status: doc.data.e_invoice ? "not_sent" : null,
+        locked: false,
+      });
       if (state.createSavesThenFails === "network") throw new TypeError("fetch failed");
       if (state.createSavesThenFails) return json(state.createSavesThenFails, { error: { message: "Gateway timeout" } });
       return json(200, {
@@ -208,6 +230,20 @@ export function installFicMock(options: FicMockOptions = {}) {
     }
 
     match = /^\/c\/(\d+)\/issued_documents\/(\d+)$/.exec(url.pathname);
+    if (method === "GET" && match) {
+      const id = Number(match[2]);
+      const saved = state.documents.has(id) ? state.saved.get(id) : undefined;
+      if (!saved) return json(404, { error: { message: "Document not found" } });
+      return json(200, { data: { id, ...saved } });
+    }
+    if (method === "PUT" && match) {
+      const id = Number(match[2]);
+      const saved = state.documents.has(id) ? state.saved.get(id) : undefined;
+      if (!saved) return json(404, { error: { message: "Document not found" } });
+      if (state.failModifyWith) return json(state.failModifyWith, { error: { message: "Modify failed" } });
+      Object.assign(saved, (body as { data: Partial<SavedDocument> }).data);
+      return json(200, { data: { id, ...saved } });
+    }
     if (method === "DELETE" && match) {
       if (!state.documents.delete(Number(match[2]))) return json(404, { error: { message: "Document not found" } });
       return new Response(null, { status: 200 });
@@ -229,5 +265,11 @@ export function installFicMock(options: FicMockOptions = {}) {
     fetchMock,
     callsTo: (pathPattern: RegExp, method = "POST") =>
       state.calls.filter((c) => c.method === method && pathPattern.test(c.url.pathname)),
+    /** Changes a stored document, e.g. `{ ei_status: "sent" }` or `{ locked: true }`. */
+    setDocument: (id: number, patch: Partial<SavedDocument>) => {
+      const saved = state.saved.get(id);
+      if (!saved) throw new Error(`No mock document ${id}`);
+      Object.assign(saved, patch);
+    },
   };
 }
