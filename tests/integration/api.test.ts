@@ -333,6 +333,49 @@ describe.skipIf(!hasTestDb)("public API (integration)", () => {
       expect(await prisma.invoice.count()).toBe(0);
     });
 
+    it("provisional: created and marked PROVVISORIA in FIC, never sent to SDI even with sendToSdi", async () => {
+      const fic = installFicMock();
+      const { apiKey } = await createProject({ sendToSdi: true });
+      const res = await post(apiKey, body({ provisional: true }));
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      expect(json.provisional).toBe(true);
+      expect(json.sdi.sentAt).toBeNull();
+      expect(fic.callsTo(/\/e_invoice\/send$/)).toHaveLength(0);
+      const [created] = fic.callsTo(/issued_documents$/);
+      expect((created.body as { data: { subject: string } }).data.subject).toBe(`PROVVISORIA · fic-invoicing:${json.id}`);
+    });
+
+    it("provisional: not provisional by default", async () => {
+      const fic = installFicMock();
+      const { apiKey } = await createProject();
+      const json = await (await post(apiKey, body())).json();
+      expect(json.provisional).toBe(false);
+      const [created] = fic.callsTo(/issued_documents$/);
+      expect((created.body as { data: { subject: string } }).data.subject).toBe(`fic-invoicing:${json.id}`);
+    });
+
+    it("provisional must be a boolean", async () => {
+      installFicMock();
+      const { apiKey } = await createProject();
+      const res = await post(apiKey, body({ provisional: "yes" }));
+      expect(res.status).toBe(422);
+      expect((await res.json()).error.code).toBe("validation_error");
+    });
+
+    it("unknown outcome on a provisional invoice: retry finds the PROVVISORIA document and keeps the flag", async () => {
+      const fic = installFicMock({ createSavesThenFails: 504 });
+      const { apiKey } = await createProject();
+      const res = await post(apiKey, body({ provisional: true }));
+      expect(res.status).toBe(502);
+      const failed = await res.json();
+      fic.state.createSavesThenFails = 0;
+      const retried = await retry(apiRequest("/x", { method: "POST", apiKey }), params({ id: failed.id }));
+      expect(retried.status).toBe(200);
+      expect(await retried.json()).toMatchObject({ status: "ISSUED", provisional: true });
+      expect(fic.callsTo(/issued_documents$/)).toHaveLength(1);
+    });
+
     it("sends to SDI when enabled", async () => {
       const fic = installFicMock();
       const { apiKey } = await createProject({ sendToSdi: true });

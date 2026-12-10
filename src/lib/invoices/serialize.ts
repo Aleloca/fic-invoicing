@@ -10,6 +10,8 @@ export interface InvoiceDto {
   ficDocumentId: number | null;
   amountCents: number;
   stampDutyCents: number;
+  /** Created with an amount still to be confirmed (PATCH): not sent to SDI until then. */
+  provisional: boolean;
   dryRun: boolean;
   errorMessage: string | null;
   /** FAILED after an unclear outcome: Fatture in Cloud may have created it. Retry looks for it first. */
@@ -33,6 +35,7 @@ export const INVOICE_DTO_SELECT = {
   ficDocumentId: true,
   amountCents: true,
   stampDutyCents: true,
+  provisional: true,
   dryRun: true,
   errorMessage: true,
   outcomeUnknown: true,
@@ -57,6 +60,7 @@ export function toInvoiceDto(invoice: InvoiceDtoSource): InvoiceDto {
     ficDocumentId: invoice.ficDocumentId,
     amountCents: invoice.amountCents,
     stampDutyCents: invoice.stampDutyCents,
+    provisional: invoice.provisional,
     dryRun: invoice.dryRun,
     // A row being deleted carries an internal marker, not an error.
     errorMessage: invoice.errorMessage?.startsWith("deleting:") ? null : invoice.errorMessage,

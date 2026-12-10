@@ -178,6 +178,9 @@ model Invoice {
   /// Amount for the service, EUR cents. VAT-inclusive for ORDINARIO Italian customers.
   amountCents      Int
   stampDutyCents   Int              @default(0)
+  /// Created with the amount still to be confirmed (PATCH /api/v1/invoices/{id}): never sent to SDI,
+  /// marked PROVVISORIA in the internal subject of the Fatture in Cloud document.
+  provisional      Boolean          @default(false)
   description      String           @db.Text
   ficDocumentId    Int?
   /// Full invoice number as printed, for example "12/A".

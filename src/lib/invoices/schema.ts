@@ -97,6 +97,8 @@ export const createInvoiceSchema = z.object({
   description: text(1000),
   paidAt: paidAtSchema.optional(),
   dryRun: z.boolean().optional(),
+  /** The amount is not final yet: never sent to SDI until confirmed with PATCH /api/v1/invoices/{id}. */
+  provisional: z.boolean().optional(),
 });
 
 export type CreateInvoiceInput = z.infer<typeof createInvoiceSchema>;

@@ -235,6 +235,7 @@ export async function createInvoice(project: ProjectWithCompany, input: CreateIn
         customerCategory: input.customer.category,
         amountCents: input.amountCents,
         stampDutyCents: built.stampDutyCents,
+        provisional: input.provisional === true,
         description: input.description,
         dryRun,
         requestPayload: stored as unknown as Prisma.InputJsonValue,
@@ -277,7 +278,7 @@ async function issue(issuer: Issuer, invoice: Invoice, build: () => BuiltPayload
 
   try {
     const company = assertIssuerReady(issuer);
-    const built = withMarker(build(), invoice.id);
+    const built = withMarker(build(), invoice.id, invoice.provisional);
     const token = await getFicAccess(company.accountId);
 
     const totals = await computeIssuedDocumentTotals(token, company.ficCompanyId, built.body);
@@ -307,7 +308,8 @@ async function issue(issuer: Issuer, invoice: Invoice, build: () => BuiltPayload
 
     let sdiSentAt: Date | null = null;
     let sdiError: string | null = null;
-    if (issuer.sendToSdi && documentId) {
+    // A provisional invoice goes to SDI only once its amount is confirmed.
+    if (issuer.sendToSdi && documentId && !invoice.provisional) {
       try {
         await sendEInvoice(token, company.ficCompanyId, documentId);
         sdiSentAt = new Date();
@@ -358,8 +360,14 @@ export function invoiceMarker(invoiceId: string): string {
   return `fic-invoicing:${invoiceId}`;
 }
 
-function withMarker(built: BuiltPayload, invoiceId: string): BuiltPayload {
-  return { ...built, body: { ...built.body, data: { ...built.body.data, subject: invoiceMarker(invoiceId) } } };
+/** The internal subject of a provisional invoice: visible in Fatture in Cloud, so nobody sends it to SDI by hand. */
+export function provisionalMarker(invoiceId: string): string {
+  return `PROVVISORIA · ${invoiceMarker(invoiceId)}`;
+}
+
+function withMarker(built: BuiltPayload, invoiceId: string, provisional: boolean): BuiltPayload {
+  const subject = provisional ? provisionalMarker(invoiceId) : invoiceMarker(invoiceId);
+  return { ...built, body: { ...built.body, data: { ...built.body.data, subject } } };
 }
 
 function issuedFields(document: FicCreatedDocument, issuer: Issuer) {
@@ -417,7 +425,9 @@ export async function recoverStalePending(now: Date = new Date()): Promise<numbe
 async function resolveUnknownOutcome(issuer: Issuer, invoice: Invoice): Promise<Invoice> {
   const company = assertIssuerReady(issuer);
   const token = await getFicAccess(company.accountId);
-  const found = await findIssuedDocumentBySubject(token, company.ficCompanyId, invoiceMarker(invoice.id));
+  const found = await findIssuedDocumentBySubject(token, company.ficCompanyId, invoiceMarker(invoice.id), undefined, [
+    provisionalMarker(invoice.id),
+  ]);
   if (!found) return prisma.invoice.update({ where: { id: invoice.id }, data: { outcomeUnknown: false } });
   const purge = env.purgePayloadOnSuccess() ? { requestPayload: Prisma.DbNull } : {};
   return prisma.invoice.update({

@@ -222,6 +222,8 @@ export async function findIssuedDocumentBySubject(
   companyId: number,
   subject: string,
   pages = 3,
+  /** Other subjects that identify the same document (e.g. the provisional mark). */
+  alsoMatch: string[] = [],
 ): Promise<FicDocumentMatch | null> {
   for (let page = 1; page <= pages; page += 1) {
     const params = new URLSearchParams({
@@ -239,7 +241,9 @@ export async function findIssuedDocumentBySubject(
     if (docs.length > 0 && !docs.every((d) => "subject" in d)) {
       throw new Error("Fatture in Cloud did not return the document subjects: check the invoice by hand");
     }
-    const match = docs.find((d) => d.subject === subject && typeof d.id === "number");
+    const match = docs.find(
+      (d) => (d.subject === subject || (d.subject != null && alsoMatch.includes(d.subject))) && typeof d.id === "number",
+    );
     if (match) return { id: match.id!, number: match.number ?? null, numeration: match.numeration ?? null };
     if (docs.length < 100 || (result.last_page !== undefined && page >= result.last_page)) break;
   }
