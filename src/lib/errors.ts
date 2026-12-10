@@ -6,6 +6,8 @@ export type ErrorCode =
   | "invalid_json"
   | "validation_error"
   | "conflict"
+  | "invoice_not_provisional"
+  | "invoice_locked"
   | "tenant_not_configured"
   | "fic_not_connected"
   | "fic_reconnect_required"

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GET as getInvoice } from "@/app/api/v1/invoices/[id]/route";
+import { GET as getInvoice, PATCH as patchInvoice } from "@/app/api/v1/invoices/[id]/route";
 import { GET as getPdf } from "@/app/api/v1/invoices/[id]/pdf/route";
 import { POST as retry } from "@/app/api/v1/invoices/[id]/retry/route";
 import { POST as createInvoice } from "@/app/api/v1/invoices/route";
@@ -382,6 +382,152 @@ describe.skipIf(!hasTestDb)("public API (integration)", () => {
       const json = await (await post(apiKey, body())).json();
       expect(json.sdi.sentAt).not.toBeNull();
       expect(fic.callsTo(/\/e_invoice\/send$/)).toHaveLength(1);
+    });
+  });
+
+  describe("confirm", () => {
+    const patch = (apiKey: string, id: string, payload: unknown) =>
+      patchInvoice(apiRequest(`/api/v1/invoices/${id}`, { method: "PATCH", apiKey, body: payload }), params({ id }));
+    const puts = (fic: ReturnType<typeof installFicMock>) => fic.callsTo(/\/issued_documents\/\d+$/, "PUT");
+    interface PutBody {
+      data: { subject: string; items_list: { net_price?: number; gross_price?: number }[]; payments_list: { amount: number }[] };
+    }
+    const provisional = async (setup: Parameters<typeof createProject>[0] = {}, amountCents = 10000) => {
+      const fic = installFicMock();
+      const { apiKey, project } = await createProject({ stampDutyMode: "INCLUDED", stampDutyVatTypeId: null, ...setup });
+      const created = await (await post(apiKey, body({ provisional: true, amountCents }))).json();
+      return { fic, apiKey, project, created: created as { id: string; ficDocumentId: number } };
+    };
+
+    it("changes the amount in FIC and confirms", async () => {
+      const { fic, apiKey, created } = await provisional({}, 7000);
+      const res = await patch(apiKey, created.id, { amountCents: 6950, confirm: true });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ id: created.id, amountCents: 6950, provisional: false, status: "ISSUED" });
+      const [put] = puts(fic);
+      const data = (put.body as PutBody).data;
+      expect(data.items_list[0].net_price).toBe(69.5);
+      expect(data.payments_list[0].amount).toBe(69.5);
+      expect(data.subject).toBe(`fic-invoicing:${created.id}`);
+      expect(await prisma.invoice.findUniqueOrThrow({ where: { id: created.id } })).toMatchObject({ amountCents: 6950, provisional: false });
+    });
+
+    it("confirms without amount: PUT only clears the marker, amount unchanged", async () => {
+      const { fic, apiKey, created } = await provisional({}, 7000);
+      const res = await patch(apiKey, created.id, { confirm: true });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ amountCents: 7000, provisional: false });
+      expect((puts(fic)[0].body as PutBody).data.subject).toBe(`fic-invoicing:${created.id}`);
+    });
+
+    it("sends to SDI on confirm when sendToSdi is on", async () => {
+      const { fic, apiKey, created } = await provisional({ sendToSdi: true });
+      expect(fic.callsTo(/\/e_invoice\/send$/)).toHaveLength(0);
+      const json = await (await patch(apiKey, created.id, { amountCents: 9990, confirm: true })).json();
+      expect(json.sdi.sentAt).not.toBeNull();
+      expect(fic.callsTo(/\/e_invoice\/send$/)).toHaveLength(1);
+    });
+
+    it("repeated PATCH with the same amount answers 200 without a second PUT", async () => {
+      const { fic, apiKey, created } = await provisional();
+      expect((await patch(apiKey, created.id, { amountCents: 9990, confirm: true })).status).toBe(200);
+      const again = await patch(apiKey, created.id, { amountCents: 9990, confirm: true });
+      expect(again.status).toBe(200);
+      expect(await again.json()).toMatchObject({ amountCents: 9990, provisional: false });
+      expect(puts(fic)).toHaveLength(1);
+    });
+
+    it("different amount on a confirmed invoice: 409 invoice_not_provisional", async () => {
+      const { apiKey, created } = await provisional();
+      await patch(apiKey, created.id, { amountCents: 9990, confirm: true });
+      const res = await patch(apiKey, created.id, { amountCents: 9980, confirm: true });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error.code).toBe("invoice_not_provisional");
+    });
+
+    it("a non-provisional invoice is not changed", async () => {
+      installFicMock();
+      const { apiKey } = await createProject();
+      const created = await (await post(apiKey, body())).json();
+      expect((await patch(apiKey, created.id, { confirm: true })).status).toBe(200);
+      const res = await patch(apiKey, created.id, { amountCents: 5000, confirm: true });
+      expect((await res.json()).error.code).toBe("invoice_not_provisional");
+    });
+
+    it("document already sent to SDI: 409 invoice_locked, invoice stays provisional", async () => {
+      const { fic, apiKey, created } = await provisional();
+      fic.setDocument(created.ficDocumentId, { ei_status: "sent" });
+      const res = await patch(apiKey, created.id, { amountCents: 9990, confirm: true });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error.code).toBe("invoice_locked");
+      expect(puts(fic)).toHaveLength(0);
+      expect(await prisma.invoice.findUniqueOrThrow({ where: { id: created.id } })).toMatchObject({
+        status: "ISSUED",
+        provisional: true,
+        amountCents: 10000,
+      });
+    });
+
+    it("FIC error on PUT: 502 fic_error, still provisional with the old amount; a new PATCH succeeds", async () => {
+      const { fic, apiKey, created } = await provisional();
+      fic.state.failModifyWith = 500;
+      const res = await patch(apiKey, created.id, { amountCents: 9990, confirm: true });
+      expect(res.status).toBe(502);
+      expect((await res.json()).error.code).toBe("fic_error");
+      expect(await prisma.invoice.findUniqueOrThrow({ where: { id: created.id } })).toMatchObject({
+        status: "ISSUED",
+        provisional: true,
+        amountCents: 10000,
+        errorMessage: null,
+      });
+      fic.state.failModifyWith = 0;
+      expect((await patch(apiKey, created.id, { amountCents: 9990, confirm: true })).status).toBe(200);
+    });
+
+    it("concurrent PATCHes make one PUT", async () => {
+      const { fic, apiKey, created } = await provisional();
+      const responses = await Promise.all([
+        patch(apiKey, created.id, { amountCents: 9990, confirm: true }),
+        patch(apiKey, created.id, { amountCents: 9990, confirm: true }),
+      ]);
+      const statuses = responses.map((r) => r.status).sort();
+      expect(statuses[0]).toBe(200);
+      expect([200, 409]).toContain(statuses[1]);
+      expect(puts(fic)).toHaveLength(1);
+      expect(await prisma.invoice.findUniqueOrThrow({ where: { id: created.id } })).toMatchObject({
+        status: "ISSUED",
+        provisional: false,
+        amountCents: 9990,
+      });
+    });
+
+    it("stamp duty would change: 409 conflict, nothing sent to FIC", async () => {
+      const { fic, apiKey, created } = await provisional({}, 7000);
+      const res = await patch(apiKey, created.id, { amountCents: 8000, confirm: true });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error.code).toBe("conflict");
+      expect(puts(fic)).toHaveLength(0);
+    });
+
+    it("dry run: confirms in the database only", async () => {
+      const { fic, apiKey, created } = await provisional({ dryRun: true });
+      const res = await patch(apiKey, created.id, { amountCents: 9990, confirm: true });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ amountCents: 9990, provisional: false, dryRun: true });
+      expect(puts(fic)).toHaveLength(0);
+    });
+
+    it("another project's invoice: 404", async () => {
+      const { created } = await provisional();
+      const other = await createProject();
+      expect((await patch(other.apiKey, created.id, { confirm: true })).status).toBe(404);
+    });
+
+    it("validation: confirm missing or amount not positive: 422; invalid JSON: 400", async () => {
+      const { apiKey, created } = await provisional();
+      expect((await patch(apiKey, created.id, { amountCents: 9990 })).status).toBe(422);
+      expect((await patch(apiKey, created.id, { amountCents: 0, confirm: true })).status).toBe(422);
+      expect((await patch(apiKey, created.id, "{")).status).toBe(400);
     });
   });
 

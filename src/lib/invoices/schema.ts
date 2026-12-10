@@ -103,6 +103,12 @@ export const createInvoiceSchema = z.object({
 
 export type CreateInvoiceInput = z.infer<typeof createInvoiceSchema>;
 
+/** PATCH /api/v1/invoices/{id}: confirms a provisional invoice, optionally with its final amount. */
+export const confirmInvoiceSchema = z.object({
+  amountCents: z.number().int().positive().max(100_000_000).optional(),
+  confirm: z.literal(true),
+});
+
 export function formatZodIssues(error: z.ZodError): Array<{ path: string; message: string }> {
   return error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }));
 }

@@ -63,7 +63,7 @@ export function toInvoiceDto(invoice: InvoiceDtoSource): InvoiceDto {
     provisional: invoice.provisional,
     dryRun: invoice.dryRun,
     // A row being deleted carries an internal marker, not an error.
-    errorMessage: invoice.errorMessage?.startsWith("deleting:") ? null : invoice.errorMessage,
+    errorMessage: invoice.errorMessage?.startsWith("deleting:") || invoice.errorMessage === "confirming:" ? null : invoice.errorMessage,
     outcomeUnknown: invoice.outcomeUnknown,
     attempts: invoice.attempts,
     sdi: { sentAt: invoice.sdiSentAt?.toISOString() ?? null, error: invoice.sdiError },

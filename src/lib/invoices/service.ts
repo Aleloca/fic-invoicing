@@ -10,6 +10,8 @@ import {
   deleteIssuedDocument,
   FicHttpError,
   findIssuedDocumentBySubject,
+  getIssuedDocument,
+  modifyIssuedDocument,
   type FicCreatedDocument,
   sendEInvoice,
   type FicDocumentTotals,
@@ -24,6 +26,7 @@ import {
   type CustomerData,
 } from "../fiscal/payload";
 import { buildAppStorePayload, totalCents, type AppStoreInvoiceInput } from "../appstore/payload";
+import { splitStampDuty } from "../fiscal/stamp-duty";
 import { prisma } from "../prisma";
 import { NO_OVERRIDES, resolveConfig, type CompanyWithAccount, type ProjectWithCompany } from "../projects/config";
 import type { CreateInvoiceInput } from "./schema";
@@ -67,6 +70,8 @@ interface Issuer {
   dryRun: boolean;
   numeration: string | null;
   sendToSdi: boolean;
+  /** The project's resolved invoice settings; null for Apple accounts. */
+  invoiceConfig: ReturnType<typeof resolveConfig>["invoice"] | null;
 }
 
 export function projectIssuer(project: ProjectWithCompany): Issuer {
@@ -77,6 +82,7 @@ export function projectIssuer(project: ProjectWithCompany): Issuer {
     dryRun: project.dryRun,
     numeration: resolved.invoice.numeration,
     sendToSdi: resolved.sendToSdi,
+    invoiceConfig: resolved.invoice,
   };
 }
 
@@ -89,6 +95,7 @@ export function appleIssuer(account: AppleAccountWithCompany): Issuer {
     dryRun: account.dryRun,
     numeration: resolved.invoice.numeration,
     sendToSdi: resolved.sendToSdi,
+    invoiceConfig: null,
   };
 }
 
@@ -385,6 +392,8 @@ function issuedFields(document: FicCreatedDocument, issuer: Issuer) {
 const STALE_PENDING_MS = 10 * 60 * 1000;
 /** Marks a PENDING row that is being deleted, with the status to go back to. */
 const DELETING = "deleting:";
+/** Marks a PENDING row whose provisional amount is being confirmed: it goes back to ISSUED. */
+export const CONFIRMING = "confirming:";
 
 /**
  * Releases rows left PENDING by a process that stopped: an issue becomes FAILED with an unknown
@@ -399,7 +408,11 @@ export async function recoverStalePending(now: Date = new Date()): Promise<numbe
   });
   let recovered = 0;
   for (const row of stale) {
-    const deleting = row.errorMessage?.startsWith(DELETING) ? row.errorMessage.slice(DELETING.length) : null;
+    const deleting = row.errorMessage?.startsWith(DELETING)
+      ? row.errorMessage.slice(DELETING.length)
+      : row.errorMessage === CONFIRMING
+        ? "ISSUED"
+        : null;
     const data: Prisma.InvoiceUpdateManyMutationInput =
       deleting === "ISSUED" || deleting === "FAILED"
         ? { status: deleting, errorMessage: null }
@@ -668,4 +681,112 @@ export async function issueAppStoreInvoice(
   const issued = await issue(issuer, invoice, () => applePayload(account, payload));
   await markAppStoreReport(issued);
   return issued;
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Provisional invoices: confirm the amount
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Euros as FIC wants them, from cents. */
+const toEuros = (cents: number) => Math.round(cents) / 100;
+
+/**
+ * Confirms a provisional invoice, changing its amount first when `amountCents` differs.
+ *
+ * Idempotent: an invoice already confirmed with the same amount is returned as is. The row is claimed
+ * (PENDING + CONFIRMING) so two concurrent confirmations make one change in Fatture in Cloud. Any failure
+ * puts the row back to ISSUED and provisional, with its old amount, so it can be confirmed again.
+ */
+async function confirmProvisional(issuer: Issuer, id: string, amountCents?: number): Promise<Invoice> {
+  await recoverStalePending();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const invoice = await findInvoice(issuer.scope, id);
+    if (!invoice.provisional) {
+      if (amountCents === undefined || amountCents === invoice.amountCents) return invoice;
+      throw new ApiError(409, "invoice_not_provisional", "This invoice is already confirmed with another amount");
+    }
+    if (invoice.status !== "ISSUED") {
+      throw new ApiError(409, "conflict", `Only issued invoices can be confirmed (status is ${invoice.status})`);
+    }
+    const target = amountCents ?? invoice.amountCents;
+    const config = "projectId" in issuer.scope ? issuer.invoiceConfig : null;
+    if (!config) throw new ApiError(409, "conflict", "Only project invoices can be confirmed");
+    const split = splitStampDuty(config.fiscalRegime, config.stampDutyMode, target);
+    if (split.stampDutyCents !== invoice.stampDutyCents || split.stampLineCents > 0) {
+      throw new ApiError(
+        409,
+        "conflict",
+        "The new amount changes the stamp duty: correct the invoice in Fatture in Cloud instead",
+      );
+    }
+
+    const claimed = await prisma.invoice.updateMany({
+      where: { id: invoice.id, ...issuer.scope, status: "ISSUED", provisional: true },
+      data: { status: "PENDING", errorMessage: CONFIRMING },
+    });
+    if (claimed.count !== 1) continue; // changed meanwhile: look at it again
+    return confirmClaimed(issuer, invoice, target);
+  }
+  throw new ApiError(409, "conflict", "This invoice is already being confirmed");
+}
+
+async function confirmClaimed(issuer: Issuer, invoice: Invoice, target: number): Promise<Invoice> {
+  const release = () =>
+    prisma.invoice.update({ where: { id: invoice.id }, data: { status: "ISSUED", errorMessage: null } });
+  let token: string | null = null;
+  let company: CompanyWithAccount | null = null;
+  try {
+    if (!invoice.dryRun && invoice.ficDocumentId) {
+      company = await companyOfInvoiceFor(issuer, invoice);
+      token = await getFicAccess(company.accountId);
+      const doc = await getIssuedDocument(token, company.ficCompanyId, invoice.ficDocumentId);
+      if ((doc.eiStatus !== null && doc.eiStatus !== "not_sent") || doc.locked) {
+        throw new ApiError(409, "invoice_locked", "The document was already sent to SDI or is locked in Fatture in Cloud");
+      }
+      if (doc.items.length !== 1 || doc.payments.length !== 1) {
+        throw new ApiError(409, "conflict", "Only documents with one line and one payment can be confirmed with a new amount");
+      }
+      const price = toEuros(target);
+      // Same pricing as on creation: gross only when the document uses gross prices.
+      const { net_price: _net, ...item } = doc.items[0];
+      void _net;
+      const line = doc.raw.use_gross_prices === true ? { ...item, gross_price: price } : { ...item, net_price: price, gross_price: price };
+      await modifyIssuedDocument(token, company.ficCompanyId, invoice.ficDocumentId, {
+        items_list: [line],
+        payments_list: [{ ...doc.payments[0], amount: price }],
+        subject: invoiceMarker(invoice.id),
+      });
+    }
+  } catch (error) {
+    await release();
+    if (error instanceof ApiError) throw error;
+    if (error instanceof FicHttpError && error.status === 409) {
+      throw new ApiError(409, "invoice_locked", error.message);
+    }
+    throw new ApiError(502, "fic_error", `Could not change the invoice in Fatture in Cloud: ${errorMessageOf(error)}`);
+  }
+
+  let sdi: { sdiSentAt?: Date; sdiError?: string | null } = {};
+  if (issuer.sendToSdi && token && company && invoice.ficDocumentId) {
+    try {
+      await sendEInvoice(token, company.ficCompanyId, invoice.ficDocumentId);
+      sdi = { sdiSentAt: new Date(), sdiError: null };
+    } catch (error) {
+      sdi = { sdiError: errorMessageOf(error) };
+    }
+  }
+  return prisma.invoice.update({
+    where: { id: invoice.id },
+    data: { status: "ISSUED", errorMessage: null, provisional: false, amountCents: target, ...sdi },
+  });
+}
+
+/** PATCH /api/v1/invoices/{id}: confirms a provisional invoice of the project, with an optional new amount. */
+export function confirmProvisionalInvoice(
+  project: ProjectWithCompany,
+  id: string,
+  input: { amountCents?: number },
+): Promise<Invoice> {
+  return confirmProvisional(projectIssuer(project), id, input.amountCents);
 }
